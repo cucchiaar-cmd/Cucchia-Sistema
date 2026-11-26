@@ -457,7 +457,7 @@ table.ing tr.sel td{background:rgba(200,150,90,.12)}
   #sbWeb .btn{padding:.3rem .6rem;font-size:.6rem}
 }
 .web-prev{position:sticky;top:8.5rem}
-.web-prev .frame{width:100%;border:1px solid var(--cream-muted);border-radius:var(--r-in);overflow:hidden;background:#fff}
+.web-prev .frame{width:100%;border:1px solid var(--cream-muted);border-radius:var(--r-in);overflow:hidden;overflow:clip;background:#fff} /* (26/11) clip: el recuadro no se puede correr */
 .web-prev iframe{border:0;display:block;transform-origin:0 0}
 
 /* ═══ REGLA GENERAL DE TABLAS (Dany 30/10/2026: «aplicá a todo y ponelo como regla general cada vez que generemos ventanas o cuadros») ═══
@@ -3042,6 +3042,7 @@ function prevAlto(){ const a=el('webPrev'), box=el('wFrameBox'), sb=el('sbWeb');
   return Math.max(360,Math.round(window.innerHeight-top-(sb?sb.offsetHeight:0)-extra-16)); }
 function prevSize(){ const box=el('wFrameBox'), f=el('wFrame'); if(!box||!f) return; const W=box.clientWidth||380, vw=prevDev==='cel'?390:1280, sc=Math.min(1,W/vw), H=prevAlto();
   f.style.width=vw+'px'; f.style.height=Math.round(H/sc)+'px'; f.style.transform=`scale(${sc})`; box.style.height=H+'px';
+  f.style.marginBottom=(H-Math.round(H/sc))+'px'; box.scrollTop=0; // (26/11, Dany) la web achicada ocupa justo el recuadro: sin sobrante no se corre (antes se cortaba el header y quedaba una banda blanca abajo)
   el('wPrevInfo').dataset.escala=Math.round(sc*100);
   document.querySelectorAll('#wDev button').forEach(b=>b.classList.toggle('on',b.dataset.d===prevDev)); }
 function prevPaint(){ const lay=el('webLay'), a=el('webPrev'), b=el('btnPrev'); if(!lay) return;
@@ -3346,7 +3347,7 @@ window.addEventListener('beforeunload',e=>{ if(wDirty||parDirty){ e.preventDefau
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo y Finanzas deja de publicar (web y Ventas) hasta recargar.
-const APP_BUILD='2026-11-19a';
+const APP_BUILD='2026-11-26a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
