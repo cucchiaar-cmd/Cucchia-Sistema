@@ -2892,7 +2892,7 @@ window.webLive=(sinEnviar)=>{
 };
 // ── Vista previa (30/10/2026): la landing local en un panel, con los datos en pantalla (sin guardar). Se prende/apaga y se recuerda.
 // (17/11) online: la web publicada con ?preview (no lee Firebase: muestra lo que hay en pantalla). AL LANZAR: cambiar a https://cucchia.ar/?preview=1
-const WEB_PREV_ONLINE='https://prueba.cucchia.pages.dev/?preview=1';
+const WEB_PREV_ONLINE='https://cucchia.ar/?preview=1'; // (27/11) lanzamiento
 const PREV_URL=()=>location.protocol==='file:'?'../WEB CUCCHIA/cucchia_landing_stitch_backend.html?preview=1':WEB_PREV_ONLINE;
 let prevOn=false, prevDev='cel', prevListo=false, prevT=null, PREV_SIN=new Set(), PREV_CARDS=[], PREV_MATCH={};
 try{ prevOn=localStorage.getItem('fin_web_prev')==='1'; prevDev=localStorage.getItem('fin_web_dev')||'cel'; }catch(_){}
@@ -3347,7 +3347,7 @@ window.addEventListener('beforeunload',e=>{ if(wDirty||parDirty){ e.preventDefau
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo y Finanzas deja de publicar (web y Ventas) hasta recargar.
-const APP_BUILD='2026-11-26a';
+const APP_BUILD='2026-11-27a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
