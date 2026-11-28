@@ -3354,7 +3354,7 @@ let ZONA2 = null;
     [/fernando|victoria|virreyes/, ['06', 'san fernando']],
     [/tigre/, ['06', 'tigre']]
   ];
-  // ⚠ ZONAS DUPLICADAS (18/11/2026): los polígonos de zona 1 y zona 2 están en la web (cucchia_landing_stitch_backend.html) y en Ventas (cucchia-sistema.html, «Consulta zona 2»). Si se cambia una zona, cambiarla en LOS DOS archivos (ver CLAUDE.md regla 12).
+  // ⚠ ZONAS DUPLICADAS (18/11/2026): los polígonos de zona 1 y zona 2 están en la web (cucchia_landing_stitch_backend.html) y en Ventas (cucchia-ventas.html, «Consulta zona 2»). Si se cambia una zona, cambiarla en LOS DOS archivos (ver CLAUDE.md regla 12).
   // Copia exacta de la web: polígonos, margen de calle (60 m) y tramos sin margen.
   const ZONA_POLIGONO = [
     [-34.5196637,-58.4744025],[-34.5186299,-58.475071],[-34.516552,-58.4759475],
@@ -5393,7 +5393,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-11-28a';
+const APP_BUILD='2026-11-28b';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
