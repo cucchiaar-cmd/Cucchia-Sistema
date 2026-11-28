@@ -2448,7 +2448,7 @@ function formEdicionPedido(p){
     <div class="field"><label>Nombre</label><input id="editNombre_${p.id}" value="${(p.cliente&&p.cliente.nombre)||''}" oninput="${sucio}"></div>
     <div class="grid2">
       <div class="field"><label>Teléfono</label><input id="editTel_${p.id}" value="${(p.cliente&&p.cliente.telefono)||''}" oninput="${sucio}"></div>
-      <div class="field"><label>Entrega</label><select id="editEntrega_${p.id}" onchange="actualizarTotalEdicion();${sucio}"><option ${p.entrega==='Delivery'?'selected':''}>Delivery</option><option ${p.entrega==='Retira'?'selected':''}>Retira</option></select></div>
+      <div class="field"><label>Entrega</label><select id="editEntrega_${p.id}" onchange="actualizarTotalEdicion();edAgTogglePorEdicion('${p.id}');${sucio}"><option ${p.entrega==='Delivery'?'selected':''}>Delivery</option><option ${p.entrega==='Retira'?'selected':''}>Retira</option></select></div>
     </div>
     <div class="field"><label>Dirección</label><input id="editDireccion_${p.id}" value="${(p.cliente&&p.cliente.direccion)||''}" oninput="${sucio}"></div>
     <div class="field"><label>Referencia</label><input id="editReferencia_${p.id}" value="${(p.cliente&&p.cliente.referencia)||''}" oninput="${sucio}"></div>
@@ -2457,7 +2457,7 @@ function formEdicionPedido(p){
         <option value="wa" ${p.canalContacto==='wa'?'selected':''}>WhatsApp</option>
         <option value="manual" ${p.canalContacto==='manual'?'selected':''}>Manual</option>
       </select></div>
-      <div class="field"><label>Canal de venta</label><select id="editCanalVenta_${p.id}" onchange="actualizarTotalEdicion();${sucio}">
+      <div class="field"><label>Canal de venta</label><select id="editCanalVenta_${p.id}" onchange="actualizarTotalEdicion();edAgTogglePorEdicion('${p.id}');${sucio}">
         <option value="Landing" ${p.canalVenta==='Landing'?'selected':''}>Landing</option>
         <option value="Rappi" ${p.canalVenta==='Rappi'?'selected':''}>Rappi</option>
         ${p.canalVenta==='Amigos'?'<option value="Amigos" selected>Amigos (anterior)</option>':''}
@@ -2496,10 +2496,11 @@ function formEdicionPedido(p){
 function offEntrega(p){ const d = diaEntrega(p); if(d==='hoy') return 0; const k = DIAS_V.indexOf(d); return k<0 ? null : (k-hoyIdx()+7)%7; }
 const ED_AG = {}; // id → {off, hora, sucio}
 function campoEntregaEdicion(p, sucio){
-  if(!necesitaHora(p)) return '';
   const o = offEntrega(p);
   ED_AG[p.id] = { off: o==null ? 0 : o, hora: o==null ? '' : (p.horaEntrega||''), sucio: sucio||'' };
-  return `<div class="field"><label style="display:flex;align-items:center;gap:8px">Entrega · día y hora <span id="editAgRes_${p.id}" style="text-transform:none;letter-spacing:0;color:var(--navy)"></span><button type="button" class="btn btn-xs btn-ghost" style="margin-left:auto" title="Volver al horario asignado" onclick="edAgRestablecer('${p.id}')">↺ Restablecer</button></label>
+  // (28/11/2026) el bloque siempre se arma (así ED_AG existe si se cambia Entrega/Canal durante la edición),
+  // pero queda oculto si el pedido no necesita hora — ver edAgTogglePorEdicion().
+  return `<div class="field" id="editAgWrap_${p.id}" style="display:${necesitaHora(p)?'':'none'}"><label style="display:flex;align-items:center;gap:8px">Entrega · día y hora <span id="editAgRes_${p.id}" style="text-transform:none;letter-spacing:0;color:var(--navy)"></span><button type="button" class="btn btn-xs btn-ghost" style="margin-left:auto" title="Volver al horario asignado" onclick="edAgRestablecer('${p.id}')">↺ Restablecer</button></label>
     <div class="ag-dias" id="editAgDias_${p.id}"></div><div id="editAg_${p.id}">${edAgHTML(p.id)}</div></div>`;
 }
 function edAgHTML(id){ const A = ED_AG[id]; if(!A) return ''; const G = agendaGridHTML(A.off, A.hora, `edAgTurno('${id}',`, id);
@@ -2512,8 +2513,16 @@ function edAgRestablecer(id){ const p = PEDIDOS.find(x=>x.id===id), A = ED_AG[id
   const o = offEntrega({ ...p, ...O }); A.off = o==null ? 0 : o; A.hora = o==null ? '' : (O.horaEntrega||''); edAgPintar(id); }
 function edAgDia(id, o){ const A = ED_AG[id]; if(!A) return; if(A.off!==o){ A.off = o; A.hora = ''; } edAgPintar(id); }
 function edAgTurno(id, h){ const A = ED_AG[id]; if(!A) return; A.hora = (A.hora===h) ? '' : h; edAgPintar(id); }
-function entregaDeEdicion(p){ const A = ED_AG[p.id]; if(!A || !necesitaHora(p)) return null;
-  if(!A.hora) return { falta: true };
+// (28/11/2026) usa el valor EN VIVO de Entrega/Canal de venta del formulario de edición, no el del pedido original —
+// así cambiar a Retira (o a Rappi/Propio) durante la edición limpia la hora en vez de arrastrar la vieja.
+function necesitaHoraEdicion(id){
+  const entEl = document.getElementById('editEntrega_'+id), canalEl = document.getElementById('editCanalVenta_'+id);
+  return necesitaHora({ entrega: entEl ? entEl.value : 'Delivery', canalVenta: canalEl ? canalEl.value : 'Landing' });
+}
+function edAgTogglePorEdicion(id){ const w = document.getElementById('editAgWrap_'+id); if(w) w.style.display = necesitaHoraEdicion(id) ? '' : 'none'; }
+function entregaDeEdicion(p){
+  if(!necesitaHoraEdicion(p.id)) return { horaEntrega: null, entregaProgramada: null };
+  const A = ED_AG[p.id]; if(!A || !A.hora) return { falta: true };
   return { horaEntrega: A.hora, entregaProgramada: A.off===0 ? (p.fecha===fechaArgentinaISO() ? null : DIAS_V[hoyIdx()]) : agNombre(A.off) };
 }
 async function guardarPedidoEdicion(id){
@@ -3005,7 +3014,7 @@ function agendaDiasHTML(off, diaPre){ return [0,1,2,3,4,5,6].map(o=>`<button typ
 function agendaGridHTML(off, selHora, pickPre, excluir){
   const nom = agNombre(off), fr = HORARIO_ENT[(hoyIdx()+off)%7];
   const ini = fr ? fr[0] : 1200, fin = fr ? fr[1] : 1440;
-  const ped = PEDIDOS.filter(p=>p.estado==='pendiente' && p.id!==excluir && p.canalVenta!=='Rappi' && p.canalVenta!=='Gift Card' && diaEntrega(p)===nom);
+  const ped = PEDIDOS.filter(p=>p.estado==='pendiente' && p.id!==excluir && p.canalVenta!=='Rappi' && p.canalVenta!=='Gift Card' && p.entrega!=='Retira' && diaEntrega(p)===nom);
   const porHora = {}; ped.filter(p=>p.horaEntrega).forEach(p=>{ (porHora[p.horaEntrega] = porHora[p.horaEntrega]||[]).push(p); });
   const turnos = []; for(let m=ini; m<fin; m+=10) turnos.push(minHHMM(m));
   Object.keys(porHora).forEach(h=>{ if(!turnos.includes(h)) turnos.push(h); }); if(selHora && !turnos.includes(selHora)) turnos.push(selHora); turnos.sort();
@@ -3020,7 +3029,8 @@ function agendaGridHTML(off, selHora, pickPre, excluir){
 function pintarAgenda(){
   const el = document.getElementById('agendaDia'), box = document.getElementById('boxAgenda'), dd = document.getElementById('agendaDias'); if(!el) return;
   const canal = (document.getElementById('pCanalVenta')||{}).value||'Landing';
-  if(canal==='Rappi' || canal==='Propio'){ box.style.display = 'none'; return; } box.style.display = '';
+  const retira = (document.getElementById('pEntrega')||{}).value==='Retira'; // (28/11/2026) Retira no pide turno, no ocupa agenda
+  if(canal==='Rappi' || canal==='Propio' || retira){ box.style.display = 'none'; return; } box.style.display = '';
   const off = agOffset(), sub = document.getElementById('agendaSub');
   if(dd) dd.innerHTML = agendaDiasHTML(off, 'agDia(');
   const G = agendaGridHTML(off, HORA_CARGA, 'elegirTurno(', null);
@@ -3296,7 +3306,7 @@ function textoAvisoEntrega(p){ if(!p) return ''; const d = diaEntrega(p), cuando
   if(!rango) return ''; // (03/11, Dany) el mensaje sale siempre con día y hora: sin hora no hay mensaje (el botón avisa)
   if(transf) return `📎 *Mandanos el comprobante por acá* y despachamos tu pedido.\n🛵 Lo recibís ${cuando} ${rango}.`; // (02/11, Dany) en 2 renglones, la acción en negrita de WhatsApp
   return `¡Listo! Tu pedido llega ${cuando} ${rango} 🛵${efe?' Lo pagás al recibirlo.':''}`; }
-const necesitaHora = p => !!p && !['Rappi','Propio','Gift Card','__giftcard__'].includes(p.canalVenta);
+const necesitaHora = p => !!p && !['Rappi','Propio','Gift Card','__giftcard__'].includes(p.canalVenta) && p.entrega!=='Retira'; // (28/11/2026) Retira no ocupa agenda: no pide ni guarda hora de entrega
 async function copiarAvisoEntrega(btn){ const p = (pedidoEnTicket && PEDIDOS.find(x=>x.id===pedidoEnTicket.id)) || pedidoEnTicket; const t = textoAvisoEntrega(p);
   if(!t){ if(necesitaHora(p) && !p.horaEntrega) alert('Este pedido no tiene hora de entrega, y el mensaje tiene que salir con día y hora.\nCargala en la tarjeta del pedido (Tablero, campo de hora) y volvé a abrir la comanda.'); return; }
   try{ await navigator.clipboard.writeText(t); avisoBtn(btn,'✓ Copiado · Ctrl+V'); }
@@ -3576,8 +3586,9 @@ async function crearPedido(){
   // (30/10/2026) controles antes de crear: pedido web ya cargado y stock que no alcanza (descontando pendientes)
   const pedidoWeb = (PEGADO && PEGADO.nro && canalVenta==='Landing') ? PEGADO.nro : null;
   if(pedidoWeb){ const dup = PEDIDOS.find(p=>p.pedidoWeb===pedidoWeb); if(dup && !confirm(`El pedido web ${pedidoWeb} ya se cargó (${dup.numero}). ¿Crear otro igual?`)) return; }
-  // (03/11, Dany) todo pedido sale con día y hora de entrega: sin turno elegido en «④ Entregas» no se crea (salvo Rappi / Propio / Gift Card)
-  if(!esRappi && !esPropio && canalVenta!=='__giftcard__' && !HORA_CARGA){
+  // (03/11, Dany) todo pedido sale con día y hora de entrega: sin turno elegido en «④ Entregas» no se crea (salvo Rappi / Propio / Gift Card / Retira — 28/11/2026, Dany: "si el pedido sale como retira, no debería pedir hora de entrega, así no ocupa lugar en agenda")
+  const requiereHora = !esRappi && !esPropio && canalVenta!=='__giftcard__' && entrega!=='Retira';
+  if(requiereHora && !HORA_CARGA){
     alert('Falta el día y la hora de entrega.\nElegí un horario en «④ Entregas» y volvé a crear el pedido.');
     const bx = document.getElementById('boxAgenda'); if(bx){ bx.scrollIntoView({behavior:'smooth', block:'center'}); bx.style.outline = '2px solid var(--warn)'; setTimeout(()=>bx.style.outline='', 2500); }
     return; }
@@ -3604,8 +3615,8 @@ async function crearPedido(){
     numero,
     cliente: {telefono:tel, nombre, direccion, referencia, ...(pedidoWeb && PEGADO.mapa ? {mapa:PEGADO.mapa} : {})},
     entrega, canalContacto, canalVenta, medioPago, cambio, rappiPedidoId, esVip,
-    pedidoWeb, entregaProgramada: HORA_CARGA ? (agOffset()===0 ? null : agNombre(agOffset())) : ((pedidoWeb && PEGADO.entregaDia) || null),
-    horaEntrega: HORA_CARGA || null, // turno elegido en «④ Entregas» (01/11)
+    pedidoWeb, entregaProgramada: (requiereHora && HORA_CARGA) ? (agOffset()===0 ? null : agNombre(agOffset())) : ((pedidoWeb && PEGADO.entregaDia) || null),
+    horaEntrega: requiereHora ? (HORA_CARGA || null) : null, // turno elegido en «④ Entregas» (01/11) — Retira nunca guarda hora (28/11/2026)
     dtoAmigos: dtoAmigos || null,
     extras: extras.length ? extras : null, // productos fuera de carta (31/10/2026) // % a allegados de este pedido (30/10/2026)
     pago: (esPropio||esRappi) ? null : 'pendiente', // estado de pago (30/10/2026): se marca «Pagado» desde el Tablero
@@ -5382,7 +5393,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-11-19a';
+const APP_BUILD='2026-11-28a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
