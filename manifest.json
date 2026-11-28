@@ -1,6 +1,6 @@
 {
-  "name": "Cucchia — Sistema",
-  "short_name": "Cucchia",
+  "name": "Cucchia — Ventas",
+  "short_name": "Ventas",
   "start_url": "./index.html",
   "scope": "./index.html",
   "display": "standalone",
