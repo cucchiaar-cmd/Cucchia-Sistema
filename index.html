@@ -798,6 +798,11 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-pri btn-xs" onclick="pegarPedidoWeb()">Completar pedido</button><button class="btn btn-ghost btn-xs" onclick="limpiarCarga()" title="Borra todo lo cargado (cliente, pedido, pago, horario) para empezar de cero">Limpiar</button></div>
           <div id="pPegarRes" style="margin-top:8px"></div>
         </div>
+        <div class="box" id="fiestasPanelBox" style="display:none">
+          <h3>🎄 Combo Felices Fiestas</h3>
+          <div class="meta" style="margin-bottom:6px">Sacar o agregar un sabor acá no cambia el precio ($36.000 fijo). No uses los chips de «② Sabores» para tocar los potes de este combo.</div>
+          <div id="fiestasPanel"></div>
+        </div>
         <div class="box">
           <h3>① Cliente</h3>
           <div class="field"><label>Fecha del pedido</label><input id="pFecha" type="date" oninput="fechaPedidoManual(this)">
@@ -1197,6 +1202,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 </div>
 
 <script type="module">
+let FIESTAS_ZONA = null, FIESTAS_ENVIO = null; // combo de Fiestas: zona de la dirección y decisión de envío (09/12/2026)
 /* ===================== FIREBASE (Firestore) ===================== */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js";
 import {
@@ -1409,9 +1415,10 @@ function lineasCombo(c, canal, n, precioFinal){
 // (31/10/2026, Dany) Sin canal Amigos para pedidos nuevos: la bonificación discrecional del pedido («Dto. %») va en Landing,
 // encima de los descuentos del sistema. Los pedidos viejos con canal Amigos se siguen calculando igual.
 function conBonif(c){ return c==='Landing' || c==='Amigos'; }
-function calcularCarrito(cart, canal, esVip, fecha, dtoAm){
+function calcularCarrito(cart, canal, esVip, fecha, dtoAm, comboManual){
   const fAm = conBonif(canal) ? 1-Math.max(0,Math.min(90,+dtoAm||0))/100 : 1; // descuento a allegados del pedido
-  const keys = Object.keys(cart).filter(k=>cart[k]>0);
+  const clavesManual = new Set((comboManual&&comboManual.items||[]).map(it=>claveCart(it.id,it.capacidad||360)));
+  const keys = Object.keys(cart).filter(k=>cart[k]>0 && !clavesManual.has(k));
   const lineas = [], combos = [], html = [];
   let bruto = 0, potes = 0;
   keys.forEach(k=>{
@@ -1433,6 +1440,19 @@ function calcularCarrito(cart, canal, esVip, fecha, dtoAm){
       html.push(`<div class="cartline"><span><span class="sw-c" style="background:${s.color};display:inline-block;vertical-align:middle;margin-right:7px"></span>${s.nombre} · ${capacidad}ml${n>1?' x'+n:''}</span><span class="price">${fmt$((canal==='Propio'||canal==='Gift Card'?b:precioCanalBase(s,canal,capacidad))*n)}</span></div>`);
     }
   });
+  // Combo manual «a elección» (09/12/2026, Dany: Felices Fiestas): sabores reales elegidos al cargar el pedido, no un
+  // combo fijo de Finanzas. Precio directo, sin % de descuento — en la comanda sale un solo renglón con el total.
+  if(comboManual && comboManual.items && comboManual.items.length){
+    const totalCant = comboManual.items.reduce((a,it)=>a+(it.cant||1),0) || 1;
+    const porPote = comboManual.precio/totalCant;
+    comboManual.items.forEach(it=>{
+      lineas.push({id:it.id, capacidad:it.capacidad||360, cant:it.cant||1, precioUnit:porPote, lista:porPote, combo:comboManual.id});
+    });
+    combos.push({id:comboManual.id, nombre:comboManual.nombre, codigo:'', cant:1, precio:comboManual.precio, lista:comboManual.precio, manual:true, items:comboManual.items});
+    bruto += comboManual.precio; potes += totalCant;
+    const nombres = comboManual.items.map(it=>(sabor(it.id)||{}).nombre||it.id).join(' + ');
+    html.push(`<div class="cartline"><span><span class="typetag">Combo</span> ${comboManual.nombre}<span class="meta" style="display:block;font-weight:500;margin-top:2px">${nombres}</span></span><span class="price">${fmt$(comboManual.precio)}</span></div>`);
+  }
   const subtotal = Math.round(lineas.reduce((a,x)=>a+x.precioUnit*x.cant,0));
   bruto = Math.round(bruto);
   return {lineas, combos, subtotalBruto:bruto, subtotal, descuentoValor:Math.max(0,bruto-subtotal), totalPotes:potes, html:html.join('')};
@@ -1479,6 +1499,7 @@ let editingPedidoId = null;
 // podía terminar borrando sabores por error. Ver contexto_vivo_cucchia.md.
 let editingCtx = null;
 let editCart = {};
+let editComboManual = null; // combo «a elección» (manual, no de Finanzas) del pedido que se está editando
 let pedidoEnTicket = null;
 let fechaCajaSeleccionada = null;
 let filtroCanalActivo = 'all';
@@ -2347,8 +2368,12 @@ function editarPedido(id, ctx){
   editingPedidoId = id;
   editingCtx = ctx || 'tablero';
   editCart = {};
+  editComboManual = null;
   const combosP = Array.isArray(p.combos) ? p.combos : [];
-  combosP.forEach(c=> editCart[CB_PFX+c.id] = c.cant);
+  combosP.forEach(c=>{
+    if(c.manual){ editComboManual = (c.id===FIESTAS_COMBO.id) ? {...c, nombre:FIESTAS_COMBO.nombre} : c; (c.items||[]).forEach(it=>{ const k=claveCart(it.id,it.capacidad||360); editCart[k]=(editCart[k]||0)+(it.cant||1); }); }
+    else editCart[CB_PFX+c.id] = c.cant;
+  });
   p.sabores.forEach(x=>{ if(x.combo && combosP.some(c=>c.id===x.combo)) return; const k=claveCart(x.id,x.capacidad); editCart[k] = (editCart[k]||0) + x.cant; });
   refrescarVistaPedidos();
 }
@@ -2356,9 +2381,11 @@ function cancelarEdicionPedido(){
   editingPedidoId = null;
   editingCtx = null;
   editCart = {};
+  editComboManual = null;
   refrescarVistaPedidos();
 }
 function ajustarEditQty(pedidoId, key, delta){
+  if(editComboManual && (editComboManual.items||[]).some(it=>claveCart(it.id,it.capacidad||360)===key)){ alert('Este sabor es parte del Combo Felices Fiestas: sacalo o cambialo desde el panel del combo (arriba de los sabores), no desde acá.'); return; }
   editCart[key] = Math.max(0, (editCart[key]||0) + delta);
   const qtyEl = document.getElementById('editQty_'+pedidoId+'_'+key); if(qtyEl) qtyEl.innerText = editCart[key];
   const chipEl = document.getElementById('editChip_'+pedidoId+'_'+key); if(chipEl) chipEl.classList.toggle('has', editCart[key]>0);
@@ -2403,7 +2430,8 @@ function actualizarTotalEdicion(){
 
   const totEl = document.getElementById('editTotal_'+id);
   if(!totEl) return;
-  const r = calcularCarrito(editCart, canalEl ? canalEl.value : 'Landing', esVip, PEDIDOS.find(x=>x.id===id)?.fecha, +(document.getElementById('editDtoAm_'+id)||{}).value||0);
+  renderFiestasPanelEdit(id);
+  const r = calcularCarrito(editCart, canalEl ? canalEl.value : 'Landing', esVip, PEDIDOS.find(x=>x.id===id)?.fecha, +(document.getElementById('editDtoAm_'+id)||{}).value||0, editComboManual);
   const totalPotes = r.totalPotes, descuentoValor = r.descuentoValor;
   const linesEl = document.getElementById('editCartLines_'+id);
   if(linesEl) linesEl.innerHTML = r.html || '<div class="meta" style="padding:4px 0">Sin sabores elegidos.</div>';
@@ -2474,6 +2502,11 @@ function formEdicionPedido(p){
     <div class="field"><label>Cambio</label><input id="editCambio_${p.id}" value="${p.cambio||''}" oninput="${sucio}"></div>
     <div class="pick" style="margin:8px 0">${SABORES.map(chipsPara).join('')}</div>
     ${(()=>{ const canalE = p.canalVenta||'Landing'; const cbs = COMBOS.filter(c=>c.activo!==false || (p.combos||[]).some(x=>x.id===c.id)); return cbs.length ? `<div class="grupo-lbl">Combos</div><div class="pick" style="margin:8px 0">${cbs.map(c=>chipCombo(c,editCart,canalE,'editChip_'+p.id+'_'+CB_PFX+c.id,'editQty_'+p.id+'_'+CB_PFX+c.id,(k,d)=>`ajustarEditQty('${p.id}','${k}',${d});${sucio}`)).join('')}</div>` : ''; })()}
+    <div class="box" id="editFiestasPanelBox_${p.id}" style="display:none">
+      <h3 style="font-size:12px;margin:0 0 4px">🎄 Combo Felices Fiestas</h3>
+      <div class="meta" style="margin-bottom:6px">Sacar, agregar o cambiar un sabor acá no cambia el precio ($36.000 fijo). No uses los chips de arriba para tocar los potes de este combo.</div>
+      <div id="editFiestasPanel_${p.id}"></div>
+    </div>
     <div id="editCartLines_${p.id}" style="margin:8px 0"></div>
     <div class="meta" id="editTotal_${p.id}" style="font-weight:700;margin-bottom:6px"></div>
     ${avisoListo}
@@ -2543,7 +2576,7 @@ async function guardarPedidoEdicion(id){
   const vipSwEl = document.getElementById('editRappiVip_'+id);
   const esVip = (canalVenta==='Rappi' && vipSwEl) ? vipSwEl.classList.contains('on') : false;
   const dtoAmigos = conBonif(canalVenta) ? Math.max(0,Math.min(90,+(document.getElementById('editDtoAm_'+id)||{}).value||0)) : 0;
-  const calc = calcularCarrito(editCart, canalVenta, esVip, p.fecha, dtoAmigos);
+  const calc = calcularCarrito(editCart, canalVenta, esVip, p.fecha, dtoAmigos, editComboManual);
   const nuevosSabores = calc.lineas, combosPedido = calc.combos, totalPotes = calc.totalPotes;
   const oxE = otrosTotal(extrasDe(p)); // los «otros» (fuera de carta) se conservan tal cual
   const subtotal = calc.subtotal + oxE, subtotalBruto = calc.subtotalBruto + oxE, descuentoValor = calc.descuentoValor;
@@ -2916,6 +2949,7 @@ function actualizarModoRappi(){
   renderCart();
 }
 function ajustarPedidoQty(key, delta){
+  if(PEGADO_COMBO && (PEGADO_COMBO.items||[]).some(it=>claveCart(it.id,it.capacidad||360)===key)){ alert('Este sabor es parte del Combo Felices Fiestas: sacalo o cambialo desde el panel del combo (arriba de «① Cliente»), no desde acá.'); return; }
   if(delta>0 && !puedeSumar(key)){ const t=document.getElementById('pAvisoStockTmp'); if(t){ t.style.display=''; clearTimeout(t._t); t._t=setTimeout(()=>t.style.display='none',3500); } return; }
   pedidoCart[key] = Math.max(0, (pedidoCart[key]||0) + delta);
   const qtyEl = document.getElementById('pQty_'+key); if(qtyEl) qtyEl.innerText = pedidoCart[key];
@@ -2936,6 +2970,8 @@ function envioSegunCanal(seleccion, canal, subtotal){
   return ENVIO_WEB.costo;
 }
 function envioActual(subtotal){
+  // (09/12/2026, Dany) Combo de Fiestas: zona 1 sin cargo; zona 2 a discreción de Dany (botones de la ventana de zona).
+  if(PEGADO_COMBO) return (FIESTAS_ENVIO && FIESTAS_ENVIO.cobrar) ? FIESTAS_ENVIO.monto : 0;
   // (30/10/2026, Dany) sin selector de envío: lo define «Entrega» — Delivery cobra según la regla de Finanzas, Retira no cobra
   const ent = document.getElementById('pEntrega');
   const seleccion = ent && ent.value==='Retira' ? 'sin' : 'con';
@@ -3029,7 +3065,7 @@ function renderCart(){
   actualizarResumenBoxes(); setTimeout(()=>{ pintarVuelto(); pintarAgenda(); },0);
   const canalEl0 = document.getElementById('pCanalVenta');
   const canal = canalEl0 ? canalEl0.value : 'Landing';
-  const r = calcularCarrito(pedidoCart, canal, esVipActual(), fechaArgentinaISO(), dtoAmActual());
+  const r = calcularCarrito(pedidoCart, canal, esVipActual(), fechaArgentinaISO(), dtoAmActual(), PEGADO_COMBO);
   document.getElementById('cartLines').innerHTML = r.html || '<div class="meta" style="padding:8px 0">Elegí sabores o combos arriba (con ＋/－) para armar el pedido.</div>';
   const falt = faltantesCart(pedidoCart), avs = document.getElementById('pAvisoStock');
   if(avs){ avs.style.display = falt.length ? '' : 'none'; avs.innerHTML = falt.length ? '<b>No alcanza el stock</b> (descontando pedidos pendientes): '+falt.map(f=>`${nombreClaveCart(f.k)}: piden ${f.pide}, hay ${f.hay}`).join(' · ') : ''; }
@@ -3045,14 +3081,17 @@ function renderCart(){
     document.getElementById('rDescV').innerText = '-'+fmt$(r.descuentoValor);
   }
   const retira = (document.getElementById('pEntrega')||{}).value==='Retira';
-  document.getElementById('rEnvio').innerText = retira ? 'Retira' : envio===0 ? 'Gratis 🎉' : fmt$(envio);
+  const envPend = !retira && fiestasEnvioPendiente();
+  document.getElementById('rEnvio').innerText = retira ? 'Retira' : envPend ? (FIESTAS_ZONA && FIESTAS_ZONA.tipo==='z2' ? 'A definir (zona 2)' : 'A definir (buscá la zona)') : envio===0 ? 'Gratis 🎉' : fmt$(envio);
   document.getElementById('rTot').innerText = fmt$(r.subtotal+ox+envio);
+  renderFiestasPanel();
 }
 /* ===================== PEDIDO DE LA WEB: pegar el mensaje de WhatsApp (30/10/2026) =====================
    La landing arma el mensaje con «Pedido web N° W3010-K7P», una línea por producto («• 2 × <nombre> 360ml — $X»,
    combos «• 1 × Combo <nombre> — $X»), subtotal, envío, total, «📍 dirección», «Mapa: <url>» y, si pidió fuera de horario,
    «Entrega: <día>.». Los nombres son los de Finanzas (los mismos que Ventas). Teléfono y nombre se cargan a mano. */
 let PEGADO = null; // {nro, mapa, entregaDia} del mensaje pegado; se guarda con el pedido al crearlo
+let PEGADO_COMBO = null; // {id,nombre,precio,items:[{id,capacidad,cant}]} del combo «a elección» pegado (09/12/2026, ver cargarPedidoFiestas)
 const normTxt = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const numTxt = t => +String(t||'').replace(/[^\d]/g,'') || 0;
 function parsearPedidoWeb(txt){
@@ -3102,8 +3141,203 @@ async function telPorNombre(nombre){ if(!nombre) return null;
     return hits.length===1 ? hits[0] : (hits.length>1 ? {varios:hits.length} : null); }catch(e){ console.warn('clientes',e); return null; } }
 // (31/10) Número pegado desde WhatsApp («+54 9 11 5555-1234»): se pasa al formato de la base de clientes (11 5555-1234)
 function telPegado(el){ const v = el.value, d = v.replace(/\D/g,''); if(/^\s*\+/.test(v) || d.length>=12 || /^0/.test(d)){ el.value = telFmtV(v); buscarCliente(); } }
+// Combo Felices Fiestas (09/12/2026, Dany): no pasa por el carrito de la web — el pop-up manda directo a WhatsApp con un
+// mensaje corto sin precios (sabores, día, dirección). Esta función arma el pedido con los sabores reales que puso el
+// cliente: el stock se descuenta de esos sabores desde el vamos (nada de corregir después). Precio fijo $36.000, sin
+// calcular ningún %: en la comanda sale un solo renglón «Combo Felices Fiestas — $36.000» (ver calcularCarrito).
+const FIESTAS_COMBO = {id:'felices-fiestas-2026', nombre:'Felices Fiestas', precio:36000};
+// (09/12/2026, Dany) Variantes cortas para cargarlo a mano: «combo», «fiestas», «felices», «combo fiestas», «felices fiestas»…
+// Solas (todo el texto es eso) activan el combo; dentro de un mensaje largo solo cuenta «combo felices fiestas»,
+// para no confundir un pedido web normal que traiga la palabra «combo».
+const esMensajeFiestas = txt => { const t = String(txt||'').trim();
+  return /combo\s+felices\s+fiestas/i.test(t) || /^(combo|fiestas|felices|combo\s+fiestas|felices\s+fiestas|combo\s+felices)\s*[.!🎄]*$/i.test(t); };
+function splitNombresFiestas(txt){ return String(txt||'').split(/,|\/|\by\b|\+/i).map(x=>x.trim()).filter(Boolean); }
+function matchSaborFiestas(nombreCrudo, linea){
+  const n = normTxt(nombreCrudo); if(!n) return {ok:false};
+  const pool = SABORES.filter(s=>s.activo!==false && s.linea===linea);
+  let s = pool.find(x=>normTxt(x.nombre)===n);
+  if(!s){
+    const cand = pool.filter(x=>{ const xn = normTxt(x.nombre); return xn.includes(n) || n.includes(xn); });
+    if(cand.length===1) s = cand[0];
+    else if(cand.length>1) return {ok:false, varios:cand.map(x=>x.nombre)};
+  }
+  return s ? {ok:true, sabor:s} : {ok:false};
+}
+function cargarPedidoFiestas(txtOriginal){
+  const ta = document.getElementById('pPegar'), out = document.getElementById('pPegarRes');
+  const linea = re => { const m = txtOriginal.match(re); return m ? m[1].trim() : ''; };
+  const clasicosTxt = linea(/^cl[aá]sicos?\s*\(?\s*\d*\s*\)?\s*:\s*(.+)$/im);
+  const autorTxt = linea(/^de\s*autor\s*\(?\s*\d*\s*\)?\s*:\s*(.+)$/im);
+  const entregaDia = linea(/^d[ií]a\s+de\s+entrega:\s*(.+)$/im);
+  const dir = linea(/^direcci[oó]n:\s*(.+)$/im);
+  // (09/12/2026, Dany) Alcanza con escribir «Combo Felices Fiestas»: sin líneas de sabores se activa el panel vacío y se completa a mano.
+  const soloCombo = !clasicosTxt && !autorTxt;
+  if(Object.values(pedidoCart).some(n=>n>0) && !confirm('Ya hay un pedido a medio cargar. ¿Reemplazarlo por el del combo de Fiestas?')) return;
+  resetCarga(); ta.value = txtOriginal;
+  const av = [];
+  const cv = document.getElementById('pCanalVenta'); cv.value = 'Landing'; onCanalVentaChange(cv);
+  document.getElementById('pCanalContacto').value = 'wa';
+  const items = [];
+  [[clasicosTxt,'Clásicos'],[autorTxt,'De Autor']].forEach(([txtLado,ln])=>{
+    splitNombresFiestas(txtLado).forEach(nombreCrudo=>{
+      const r = matchSaborFiestas(nombreCrudo, ln);
+      if(r.ok) items.push({id:r.sabor.id, capacidad:360, cant:1});
+      else if(r.varios) av.push({t:'bad', m:`«${nombreCrudo}» es ambiguo (${r.varios.join(' / ')}): elegilo a mano.`});
+      else av.push({t:'bad', m:`«${nombreCrudo}» no lo encontré entre los sabores ${ln}: cargalo a mano.`});
+    });
+  });
+  const ids = items.map(x=>x.id);
+  if(ids.some((id,i)=>ids.indexOf(id)!==i)) av.push({t:'warn', m:'El cliente repitió un sabor (el combo pide 4 distintos): revisalo.'});
+  const nCl = items.filter(x=>(sabor(x.id)||{}).linea==='Clásicos').length, nAu = items.filter(x=>(sabor(x.id)||{}).linea==='De Autor').length;
+  if(soloCombo) av.push({t:'ok', m:'Combo activado: elegí los 4 sabores en el panel 🎄 (2 clásicos + 2 de autor).'});
+  if(!soloCombo && nCl!==2) av.push({t:'warn', m:`Clásicos: esperaba 2 y matcheé ${nCl}.`});
+  if(!soloCombo && nAu!==2) av.push({t:'warn', m:`De autor: esperaba 2 y matcheé ${nAu}.`});
+  items.forEach(it=>{ const k = claveCart(it.id,it.capacidad); pedidoCart[k] = (pedidoCart[k]||0)+it.cant; });
+  PEGADO_COMBO = {id:FIESTAS_COMBO.id, nombre:FIESTAS_COMBO.nombre, precio:FIESTAS_COMBO.precio, items: items.map(it=>({id:it.id, capacidad:it.capacidad, cant:it.cant}))};
+  document.getElementById('pDireccion').value = dir || '';
+  document.getElementById('pEntrega').value = dir ? 'Delivery' : 'Retira';
+  PEGADO = {nro:null, mapa:'', entregaDia};
+  pintarPickers(); renderCart();
+  faltantesCart(pedidoCart).forEach(f=>av.push({t:'bad', m:`${nombreClaveCart(f.k)}: piden ${f.pide}, hay ${f.hay} (descontando pedidos pendientes).`}));
+  if(entregaDia && !/^hoy\b/i.test(entregaDia)) av.push({t:'warn', m:`Pidió fuera del horario de entrega: queda para el ${entregaDia}.`});
+  else if(entregaDia) av.push({t:'ok', m:`Entrega ${entregaDia}.`});
+  if(dir){
+    const z2i = document.getElementById('z2Dir'); if(z2i && typeof window.z2Buscar==='function'){ window.__z2Hook = avisoZonaFiestas; z2i.value = dir; window.z2Buscar(); }
+    av.push({t:'warn', m:'Buscando la zona de la dirección: si es zona 2 o hay que revisarla, salta un aviso.'});
+  }
+  const faltaDatos = !document.getElementById('pNombre').value || !document.getElementById('pTel').value;
+  out.innerHTML = `<div class="meta" style="color:var(--navy);font-weight:700">✓ Combo Felices Fiestas completado (${items.length} sabor${items.length===1?'':'es'})${faltaDatos?'. Falta: '+[!document.getElementById('pTel').value&&'teléfono',!document.getElementById('pNombre').value&&'nombre'].filter(Boolean).join(' y ')+'.':' con nombre y teléfono.'}</div>` + avisosPegado(av);
+  const tel = document.getElementById('pTel'); if(tel) tel.focus();
+}
+// Aviso de zona del Combo de Fiestas (09/12/2026, Dany: «debería saltar un cartel, no solo el amarillo arriba»).
+// Zona 1: línea verde, sin ventana. Zona 2: ventana con tramo/envío/mínimo + «Sumar envío al pedido» (lo agrega en Otros)
+// + «Copiar respuesta». Fuera de zona / no encontrada: ventana para revisarla. Crear pedido pregunta si es zona 2 sin envío.
+function avisoZonaFiestas(st){
+  if(!PEGADO_COMBO) return;
+  FIESTAS_ZONA = st; FIESTAS_ENVIO = null; renderCart();
+  const out = document.getElementById('pPegarRes');
+  if(st.tipo==='z1'){ if(out) out.insertAdjacentHTML('beforeend', avisosPegado([{t:'ok', m:`Zona 1 (${st.kmTxt}): envío sin cargo.`}])); return; }
+  const body = document.getElementById('modalAlertaBody');
+  if(st.tipo==='z2'){
+    body.innerHTML = `<h3>🎄 Zona 2 · Tramo ${st.tramo}</h3>
+      <div class="meta" style="margin:4px 0 8px">${st.texto} · ${st.kmTxt}</div>
+      <div style="font-size:13px;margin-bottom:4px">Envío <b>${fmt$(st.env)}</b> · pedido mínimo <b>${fmt$(st.min)}</b></div>
+      <div class="meta" style="margin-bottom:12px">En zona 2 el envío del combo lo decidís vos.</div>
+      <div class="actions"><button class="btn btn-pri" onclick="fiestasEnvio(true)">Cobrar envío ${fmt$(st.env)}</button><button class="btn btn-ghost" onclick="fiestasEnvio(false)">Sin cargo</button><button class="btn btn-ghost" onclick="z2Copiar(this)">Copiar respuesta</button></div>`;
+  } else {
+    const motivo = {fuera:`Fuera de zona (${st.kmTxt||''}).`, sinAltura:'El buscador no ubica esa altura exacta.', noencontrada:'No encontré la dirección.', error:'No se pudo consultar el buscador de direcciones.'}[st.tipo] || 'No se pudo ubicar la dirección.';
+    body.innerHTML = `<h3 style="color:var(--bad)">⚠ Revisá la dirección del combo</h3>
+      <div class="meta" style="margin:4px 0 8px">${st.texto||document.getElementById('z2Dir').value||''}</div>
+      <div style="font-size:13px;margin-bottom:12px">${motivo} Confirmá la zona en «⑤ Consulta zona 2». Si cobrás envío, cargalo en «Otros».</div>
+      <div class="actions"><button class="btn btn-ghost" onclick="fiestasSinCargo()">Sin cargo de envío</button><button class="btn btn-pri" onclick="cerrarAlertaStock()">Entendido</button></div>`;
+  }
+  document.getElementById('modalAlerta').classList.add('show');
+}
+// Combo con Delivery: el envío queda «a definir» hasta confirmar zona 1 o que Dany decida (09/12/2026).
+function fiestasEnvioPendiente(){ return !!PEGADO_COMBO && !FIESTAS_ENVIO && !(FIESTAS_ZONA && FIESTAS_ZONA.tipo==='z1'); }
+function fiestasSinCargo(){ FIESTAS_ENVIO = {cobrar:false}; cerrarAlertaStock(); renderCart(); }
+function fiestasEnvio(cobrar){
+  const st = FIESTAS_ZONA; if(!st || st.tipo!=='z2') return;
+  FIESTAS_ENVIO = cobrar ? {cobrar:true, monto:+st.env||0} : {cobrar:false};
+  cerrarAlertaStock(); renderCart();
+}
+// Panel «Combo Felices Fiestas» (09/12/2026, Dany): completar un sabor que no matcheó, o cambiarlo si el cliente se
+// arrepiente, sin que toque el precio. Separado a propósito de los chips de «② Sabores» (esos siempre suman al total).
+function renderFiestasPanel(){
+  const box = document.getElementById('fiestasPanelBox'), cont = document.getElementById('fiestasPanel');
+  if(!box || !cont) return;
+  if(!PEGADO_COMBO){ box.style.display = 'none'; cont.innerHTML = ''; return; }
+  box.style.display = '';
+  const items = PEGADO_COMBO.items;
+  const porLinea = ln => items.map((it,i)=>({it,i})).filter(x=>(sabor(x.it.id)||{}).linea===ln);
+  const fila = (it,i) => { const s = sabor(it.id);
+    const ln = s ? s.linea : null, usados = new Set(items.map(x=>x.id));
+    const opts = ln ? SABORES.filter(x=>x.activo!==false && x.linea===ln && !usados.has(x.id)) : [];
+    const cambiar = opts.length ? `<select onchange="if(this.value) reemplazarEnComboFiestas(${i},this.value); this.value='';" style="max-width:130px;font-size:12px" title="Cambiar este sabor (sin tocar el precio)"><option value="">cambiar…</option>${opts.map(x=>`<option value="${x.id}">${x.nombre}</option>`).join('')}</select>` : '';
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span class="sw-c" style="background:${s?s.color:'var(--navy)'};display:inline-block;width:10px;height:10px;border-radius:50%;flex:none"></span><span style="flex:1">${s?s.nombre:it.id}</span>${cambiar}<button type="button" class="rx" title="Sacar del combo" onclick="quitarDeComboFiestas(${i})">×</button></div>`; };
+  const selector = ln => { const usados = new Set(items.map(it=>it.id));
+    const opts = SABORES.filter(s=>s.activo!==false && s.linea===ln && !usados.has(s.id));
+    return `<select onchange="if(this.value) agregarAComboFiestas(this.value); this.value='';" style="margin-top:2px;width:100%"><option value="">+ agregar ${ln}</option>${opts.map(s=>`<option value="${s.id}">${s.nombre}</option>`).join('')}</select>`; };
+  const bloque = ln => { const xs = porLinea(ln);
+    return `<div class="meta" style="font-weight:700;margin:6px 0 2px">${ln} (${xs.length}/2)</div>` + xs.map(x=>fila(x.it,x.i)).join('') + (xs.length<2 ? selector(ln) : ''); };
+  cont.innerHTML = bloque('Clásicos') + bloque('De Autor') + `<div class="meta" style="margin-top:6px">Total del combo: ${fmt$(PEGADO_COMBO.precio)} (fijo).</div>`;
+}
+function quitarDeComboFiestas(i){
+  if(!PEGADO_COMBO || !PEGADO_COMBO.items[i]) return;
+  const it = PEGADO_COMBO.items[i];
+  const k = claveCart(it.id, it.capacidad||360);
+  pedidoCart[k] = Math.max(0, (pedidoCart[k]||0) - (it.cant||1));
+  PEGADO_COMBO.items.splice(i,1);
+  renderCart();
+}
+function agregarAComboFiestas(saborId){
+  if(!PEGADO_COMBO) PEGADO_COMBO = {id:FIESTAS_COMBO.id, nombre:FIESTAS_COMBO.nombre, precio:FIESTAS_COMBO.precio, items:[]};
+  PEGADO_COMBO.items.push({id:saborId, capacidad:360, cant:1});
+  const k = claveCart(saborId,360); pedidoCart[k] = (pedidoCart[k]||0)+1;
+  renderCart();
+}
+// Swap directo de un sabor ya puesto (línea llena 2/2, p.ej. sin stock o el cliente se arrepintió): saca el viejo
+// y pone el nuevo en el mismo lugar, sin pasar por quitar+agregar. Precio del combo: sin cambios (09/12/2026).
+function reemplazarEnComboFiestas(i, nuevoSaborId){
+  if(!PEGADO_COMBO || !PEGADO_COMBO.items[i] || !nuevoSaborId) return;
+  const it = PEGADO_COMBO.items[i];
+  const kViejo = claveCart(it.id, it.capacidad||360);
+  pedidoCart[kViejo] = Math.max(0, (pedidoCart[kViejo]||0) - (it.cant||1));
+  it.id = nuevoSaborId;
+  const kNuevo = claveCart(it.id, it.capacidad||360);
+  pedidoCart[kNuevo] = (pedidoCart[kNuevo]||0) + (it.cant||1);
+  renderCart();
+}
+// Mismo panel «Combo Felices Fiestas», versión «Editar pedido» (09/12/2026, tarde: el panel de Cargar pedido
+// no existía acá, así que corregir un sabor de un pedido YA CREADO no tenía forma de completarse/reemplazarse).
+// Opera sobre editCart/editComboManual (los globales de la edición en curso, ver editarPedido).
+function renderFiestasPanelEdit(pedidoId){
+  const box = document.getElementById('editFiestasPanelBox_'+pedidoId), cont = document.getElementById('editFiestasPanel_'+pedidoId);
+  if(!box || !cont) return;
+  if(!editComboManual || !(editComboManual.items||[]).length){ box.style.display = 'none'; cont.innerHTML = ''; return; }
+  box.style.display = '';
+  const items = editComboManual.items;
+  const porLinea = ln => items.map((it,i)=>({it,i})).filter(x=>(sabor(x.it.id)||{}).linea===ln);
+  const fila = (it,i) => { const s = sabor(it.id);
+    const ln = s ? s.linea : null, usados = new Set(items.map(x=>x.id));
+    const opts = ln ? SABORES.filter(x=>x.activo!==false && x.linea===ln && !usados.has(x.id)) : [];
+    const cambiar = opts.length ? `<select onchange="if(this.value) reemplazarEnComboFiestasEdit('${pedidoId}',${i},this.value); this.value='';" style="max-width:130px;font-size:12px" title="Cambiar este sabor (sin tocar el precio)"><option value="">cambiar…</option>${opts.map(x=>`<option value="${x.id}">${x.nombre}</option>`).join('')}</select>` : '';
+    return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span class="sw-c" style="background:${s?s.color:'var(--navy)'};display:inline-block;width:10px;height:10px;border-radius:50%;flex:none"></span><span style="flex:1">${s?s.nombre:it.id}</span>${cambiar}<button type="button" class="rx" title="Sacar del combo" onclick="quitarDeComboFiestasEdit('${pedidoId}',${i})">×</button></div>`; };
+  const selector = ln => { const usados = new Set(items.map(it=>it.id));
+    const opts = SABORES.filter(s=>s.activo!==false && s.linea===ln && !usados.has(s.id));
+    return `<select onchange="if(this.value) agregarAComboFiestasEdit('${pedidoId}',this.value); this.value='';" style="margin-top:2px;width:100%"><option value="">+ agregar ${ln}</option>${opts.map(s=>`<option value="${s.id}">${s.nombre}</option>`).join('')}</select>`; };
+  const bloque = ln => { const xs = porLinea(ln);
+    return `<div class="meta" style="font-weight:700;margin:6px 0 2px">${ln} (${xs.length}/2)</div>` + xs.map(x=>fila(x.it,x.i)).join('') + (xs.length<2 ? selector(ln) : ''); };
+  cont.innerHTML = bloque('Clásicos') + bloque('De Autor') + `<div class="meta" style="margin-top:6px">Total del combo: ${fmt$(editComboManual.precio)} (fijo).</div>`;
+}
+function quitarDeComboFiestasEdit(pedidoId, i){
+  if(!editComboManual || !editComboManual.items[i]) return;
+  const it = editComboManual.items[i];
+  const k = claveCart(it.id, it.capacidad||360);
+  editCart[k] = Math.max(0, (editCart[k]||0) - (it.cant||1));
+  editComboManual.items.splice(i,1);
+  if(!editComboManual.items.length) editComboManual = null;
+  actualizarTotalEdicion();
+}
+function agregarAComboFiestasEdit(pedidoId, saborId){
+  if(!editComboManual) editComboManual = {id:FIESTAS_COMBO.id, nombre:FIESTAS_COMBO.nombre, precio:FIESTAS_COMBO.precio, manual:true, items:[]};
+  editComboManual.items.push({id:saborId, capacidad:360, cant:1});
+  const k = claveCart(saborId,360); editCart[k] = (editCart[k]||0)+1;
+  actualizarTotalEdicion();
+}
+function reemplazarEnComboFiestasEdit(pedidoId, i, nuevoSaborId){
+  if(!editComboManual || !editComboManual.items[i] || !nuevoSaborId) return;
+  const it = editComboManual.items[i];
+  const kViejo = claveCart(it.id, it.capacidad||360);
+  editCart[kViejo] = Math.max(0, (editCart[kViejo]||0) - (it.cant||1));
+  it.id = nuevoSaborId;
+  const kNuevo = claveCart(it.id, it.capacidad||360);
+  editCart[kNuevo] = (editCart[kNuevo]||0) + (it.cant||1);
+  actualizarTotalEdicion();
+}
 function pegarPedidoWeb(){
   const ta = document.getElementById('pPegar'), out = document.getElementById('pPegarRes');
+  if(esMensajeFiestas(ta.value)){ cargarPedidoFiestas(ta.value); return; }
   const r = parsearPedidoWeb(ta.value);
   if(!r.items.length){ out.innerHTML = avisosPegado([{t:'bad', m:'No encontré productos en el mensaje. Copiá el mensaje completo del cliente, desde «¡Hola Cucchia!» hasta el final.'}]); return; }
   if(Object.values(pedidoCart).some(n=>n>0) && !confirm('Ya hay un pedido a medio cargar. ¿Reemplazarlo por el del mensaje?')) return;
@@ -3478,6 +3712,14 @@ let ZONA2 = null;
     if (distintos.length > 1 && !pedidos.length && !/caba|capital|ciudad/.test(extra)) return { opciones: distintos };
     return cands[0];
   }
+  // (09/12/2026, Dany) Combo de Fiestas: al terminar la búsqueda se avisa la zona con una ventana (ver avisoZonaFiestas).
+  const estadoZ2 = c => { if (!c) return { tipo: 'noencontrada' }; if (c.sinAltura) return { tipo: 'sinAltura', texto: c.texto };
+    const km = kmEntre(ZONA2.salida, c), kmTxt = km.toFixed(1).replace('.', ',') + ' km', T = ZONA2.tramos || [];
+    if (enZonaDeEntrega(c.lat, c.lng)) return { tipo: 'z1', texto: c.texto, kmTxt };
+    const i = dentroDePoligono(c.lat, c.lng, ZONA2_POLIGONO) ? T.findIndex(t => km <= +t.hasta) : -1;
+    if (i < 0) return { tipo: 'fuera', texto: c.texto, kmTxt };
+    return { tipo: 'z2', texto: c.texto, kmTxt, tramo: 'ABC'[i] || String(i + 1), env: +T[i].env || 0, min: +T[i].min || 0 }; };
+  const avisarZ2 = st => { const h = window.__z2Hook || (PEGADO_COMBO ? avisoZonaFiestas : null); if (typeof h === 'function') { window.__z2Hook = null; try { h(st); } catch (e) { console.error('aviso zona', e); } } };
   let OPS = [], ULT = null;
   const caja = () => document.getElementById('z2Res');
   function mostrar(c) {
@@ -3497,17 +3739,17 @@ let ZONA2 = null;
   }
   window.z2Buscar = async () => {
     const inp = document.getElementById('z2Dir'), q = (inp.value || '').trim(), b = document.getElementById('z2Btn');
-    if (!ZONA2 || !ZONA2.salida || !Array.isArray(ZONA2.tramos)) { caja().innerHTML = '<div class="meta">Falta la tabla de zona 2: se carga sola al abrir Finanzas → Landing.</div>'; return; }
+    if (!ZONA2 || !ZONA2.salida || !Array.isArray(ZONA2.tramos)) { avisarZ2({ tipo: 'error' }); caja().innerHTML = '<div class="meta">Falta la tabla de zona 2: se carga sola al abrir Finanzas → Landing.</div>'; return; }
     if (!/\d/.test(q)) { caja().innerHTML = '<div class="meta">Escribí calle y altura (ej.: Juramento 2000, o Paseo Victorica 814 Tigre).</div>'; return; }
     b.disabled = true; b.textContent = 'Buscando…'; caja().innerHTML = '';
     try { const r = await buscar(q);
-      if (!r) { caja().innerHTML = '<div class="meta">No encontramos esa dirección. Revisá calle y número, o agregá la localidad (ej.: «Lavalle 1295, San Fernando»).</div>'; return; }
+      if (!r) { avisarZ2({ tipo: 'noencontrada' }); caja().innerHTML = '<div class="meta">No encontramos esa dirección. Revisá calle y número, o agregá la localidad (ej.: «Lavalle 1295, San Fernando»).</div>'; return; }
       if (r.opciones) { OPS = r.opciones; caja().innerHTML = '<div class="meta" style="margin-bottom:6px">Esa dirección existe en más de un lugar. ¿Cuál es?</div><div style="display:flex;gap:6px;flex-wrap:wrap">' + OPS.map((o, i) => `<button class="btn btn-ghost" onclick="z2Elegir(${i})">${o.lugar}</button>`).join('') + '</div>'; return; }
-      mostrar(r);
-    } catch (e) { console.error('zona 2', e); caja().innerHTML = '<div class="meta">No se pudo consultar el buscador de direcciones. Probá de nuevo.</div>'; }
+      mostrar(r); avisarZ2(estadoZ2(r));
+    } catch (e) { console.error('zona 2', e); avisarZ2({ tipo: 'error' }); caja().innerHTML = '<div class="meta">No se pudo consultar el buscador de direcciones. Probá de nuevo.</div>'; }
     finally { b.disabled = false; b.textContent = 'Buscar'; }
   };
-  window.z2Elegir = i => { if (OPS[i]) mostrar(OPS[i]); };
+  window.z2Elegir = i => { if (OPS[i]) { mostrar(OPS[i]); avisarZ2(estadoZ2(OPS[i])); } };
   window.z2Copiar = btn => { if (!ULT) return;
     const t = String(ZONA2.msg || '').replace(/\{minimo\}/g, fmt$(ULT.min)).replace(/\{envio\}/g, fmt$(ULT.env)), ok = () => avisoBtn(btn, '✓ Copiado · Ctrl+V');
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, () => copiarConFallback(t, ok)); else copiarConFallback(t, ok); };
@@ -3580,13 +3822,16 @@ async function crearPedido(){
     alert('Falta el día y la hora de entrega.\nElegí un horario en «④ Entregas» y volvé a crear el pedido.');
     const bx = document.getElementById('boxAgenda'); if(bx){ bx.scrollIntoView({behavior:'smooth', block:'center'}); bx.style.outline = '2px solid var(--warn)'; setTimeout(()=>bx.style.outline='', 2500); }
     return; }
+  if(PEGADO_COMBO && (PEGADO_COMBO.items||[]).length!==4 && !confirm(`El Combo Felices Fiestas tiene ${(PEGADO_COMBO.items||[]).length} de 4 sabores.\n¿Crear el pedido igual?`)) return;
+  if(fiestasEnvioPendiente() && document.getElementById('pEntrega').value!=='Retira'
+     && !confirm((FIESTAS_ZONA && FIESTAS_ZONA.tipo==='z2') ? `El combo va a zona 2 (Tramo ${FIESTAS_ZONA.tramo}, envío ${fmt$(FIESTAS_ZONA.env)}) y no elegiste si cobrás el envío.\n¿Crear el pedido sin cargo de envío?` : 'No se confirmó la zona de la dirección del combo (buscala en «⑤ Consulta zona 2»).\n¿Crear el pedido sin cargo de envío?')) return;
   const faltan = faltantesCart(pedidoCart);
   if(faltan.length && !confirm('No alcanza el stock (descontando pedidos pendientes):\n'+faltan.map(f=>`· ${nombreClaveCart(f.k)}: piden ${f.pide}, hay ${f.hay}`).join('\n')+'\n\n¿Crear el pedido igual?')) return;
 
   // Cada línea usa las promos que apliquen a SU sabor y al tipo de cliente (VIP o común). Los combos llevan su propio
   // precio y se expanden en una línea por pote (ver calcularCarrito).
   const dtoAmigos = conBonif(canalVenta) ? dtoAmActual() : 0;
-  const calc = calcularCarrito(pedidoCart, canalVenta, esVip, fechaArgentinaISO(), dtoAmigos);
+  const calc = calcularCarrito(pedidoCart, canalVenta, esVip, fechaArgentinaISO(), dtoAmigos, PEGADO_COMBO);
   const nuevosSabores = calc.lineas, combosPedido = calc.combos;
   const subtotal = calc.subtotal + ox, subtotalBruto = calc.subtotalBruto + ox, descuentoValor = calc.descuentoValor; // + «otros» (fuera de carta)
   const descuentoPct = subtotalBruto>0 ? Math.round(descuentoValor/subtotalBruto*1000)/10 : 0; // % efectivo/promedio, solo informativo
@@ -3631,7 +3876,7 @@ function fechaPedidoAviso(){ const fe=document.getElementById('pFecha'), m=docum
 // (03/11, Dany) Limpiar = borrar TODO lo de la carga (campos, selects, carrito, pegado, otros, horario, descuentos), sin datos viejos.
 // La usan «Limpiar» (pedido de la web), «Cancelar carga» y el final de «Crear pedido».
 function resetCarga(){
-  pedidoCart = {}; limpiarPegado(); otrosReset(); HORA_CARGA = ''; AG_OFF = null;
+  pedidoCart = {}; PEGADO_COMBO = null; FIESTAS_ZONA = null; FIESTAS_ENVIO = null; window.__z2Hook = null; limpiarPegado(); otrosReset(); HORA_CARGA = ''; AG_OFF = null;
   const sec = document.getElementById('carga');
   if(sec) sec.querySelectorAll('input,select,textarea').forEach(el=>{
     if(el.id==='pFecha') return;
@@ -5289,7 +5534,13 @@ async function cerrarSesion(){
   location.reload();
 }
 
+// (09/12/2026, Dany) La dirección de «① Cliente» se copia sola a «⑤ Consulta zona 2» (salvo que ahí se haya escrito otra a mano).
+(function(){ const d = document.getElementById('pDireccion'), z = document.getElementById('z2Dir'); if(!d || !z) return;
+  d.addEventListener('input', ()=>{ if(!z.value || z.dataset.auto==='1'){ z.value = d.value; z.dataset.auto = '1'; } });
+  z.addEventListener('input', ()=>{ z.dataset.auto = z.value ? '0' : '1'; }); })();
 Object.assign(window, {
+  fiestasEnvio, fiestasSinCargo,
+  agregarAComboFiestas, quitarDeComboFiestas, reemplazarEnComboFiestas, agregarAComboFiestasEdit, quitarDeComboFiestasEdit, reemplazarEnComboFiestasEdit,
   telPegado,
   otrosAdd, otrosSet, otrosDel, otrosTraer, otrosTraerVer,
   actualizarModoAmigos,
@@ -5316,7 +5567,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-11-30c';
+const APP_BUILD='2026-12-09k';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
