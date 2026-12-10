@@ -3660,7 +3660,29 @@ let ZONA2 = null;
     }
     return min;
   }
-  const pedirJSON = async url => { try { const r = await fetch(url); return await r.json(); } catch (e) { return null; } };
+  // (10/12/2026, Dany) Georef a veces se cuelga sin responder: tope de 5 s (OSM 8 s). Si falla, se marca caído y hasta
+  // recargar la página se va directo a OpenStreetMap (mismo respaldo que la web).
+  let GEOREF_CAIDO = false;
+  const esGeoref = url => url.includes('apis.datos.gob.ar/georef');
+  const pedirJSON = async url => { const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), esGeoref(url) ? 5000 : 8000);
+    try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+    catch (e) { if (esGeoref(url)) GEOREF_CAIDO = true; return null; } finally { clearTimeout(t); } };
+  // Respaldo OpenStreetMap (Nominatim), adaptado de la web: calle exacta; sin altura → «sin altura exacta»
+  const CENTRO_ZONA = [-34.553, -58.470];
+  async function buscarNominatim(input) {
+    const calle = normCalle(input.split(',')[0].replace(/\s*\d+\s*[^\d]*$/, ''));
+    const tras = input.split(',')[0].replace(/^.*\d+/, '') + ' ' + input.split(',').slice(1).join(' ');
+    const loc = normCalle(tras);
+    const base = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(input + ', Buenos Aires, Argentina')}&format=json&addressdetails=1&limit=5&countrycodes=ar`;
+    const exacta = arr => arr.filter(x => x.address && mismaCalleTxt(x.address.road || '', calle) && (!loc || normCalle(Object.values(x.address).join(' ')).includes(loc)));
+    let r = calle && exacta((await pedirJSON(base + '&viewbox=-58.62,-34.38,-58.40,-34.62&bounded=1')) || [])[0];
+    if (!r && calle) { const ex = exacta((await pedirJSON(base)) || []); ex.sort((a, b) => Math.hypot(a.lat - CENTRO_ZONA[0], a.lon - CENTRO_ZONA[1]) - Math.hypot(b.lat - CENTRO_ZONA[0], b.lon - CENTRO_ZONA[1])); r = ex[0]; }
+    if (!r) return null;
+    const a = r.address || {}, lugar = titulo(a.city || a.town || a.suburb || a.city_district || a.state_district || '');
+    const texto = titulo(a.road || '').replace(/^Avenida /, 'Av. ') + (a.house_number ? ' ' + a.house_number : '') + (lugar ? ', ' + lugar : '');
+    if (!a.house_number) return { sinAltura: true, conAltura: false, lugar, texto: texto + ' (OpenStreetMap)' };
+    return { lat: parseFloat(r.lat), lng: parseFloat(r.lon), texto: texto + ' · OpenStreetMap', lugar };
+  }
   const kmEntre = (a, b) => { const R = 6371, r = x => x * Math.PI / 180, dLa = r(b.lat - a.lat), dLo = r(b.lng - a.lng);
     return 2 * R * Math.asin(Math.sqrt(Math.sin(dLa / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLo / 2) ** 2)); };
   async function buscar(input) {
@@ -3686,6 +3708,7 @@ let ZONA2 = null;
     // (ej. Jorge Newbery 1649: CABA y Beccar · Manuela Pedraza: en Vicente López figura «M Pedraza»). Sin localidad escrita,
     // se busca la calle por el apellido en los partidos de la zona (acepta iniciales); si existe con esa altura, se reintenta
     // con el nombre de ese partido: si se ubica, es una opción real; si no, opción «sin altura» (se pide confirmar por WhatsApp).
+    if (GEOREF_CAIDO && !cands.length) return null;
     const sinAlt = [];
     if (!pedidos.length && !/caba|capital|ciudad/.test(extra)) {
       const num = +((dir.match(/(\d+)\s*$/) || [])[1] || 0), nombre = dir.replace(/\s*\d+\s*$/, ''), apellido = sinTit(nombre).split(' ').pop();
@@ -3742,8 +3765,8 @@ let ZONA2 = null;
     if (!ZONA2 || !ZONA2.salida || !Array.isArray(ZONA2.tramos)) { avisarZ2({ tipo: 'error' }); caja().innerHTML = '<div class="meta">Falta la tabla de zona 2: se carga sola al abrir Finanzas → Landing.</div>'; return; }
     if (!/\d/.test(q)) { caja().innerHTML = '<div class="meta">Escribí calle y altura (ej.: Juramento 2000, o Paseo Victorica 814 Tigre).</div>'; return; }
     b.disabled = true; b.textContent = 'Buscando…'; caja().innerHTML = '';
-    try { const r = await buscar(q);
-      if (!r) { avisarZ2({ tipo: 'noencontrada' }); caja().innerHTML = '<div class="meta">No encontramos esa dirección. Revisá calle y número, o agregá la localidad (ej.: «Lavalle 1295, San Fernando»).</div>'; return; }
+    try { const r = (GEOREF_CAIDO ? null : await buscar(q)) || (await buscarNominatim(q));
+      if (!r) { avisarZ2({ tipo: 'noencontrada' }); caja().innerHTML = (GEOREF_CAIDO ? '<div class="meta" style="color:var(--bad);font-weight:700">Georef (buscador oficial) no responde; se buscó en OpenStreetMap.</div>' : '') + '<div class="meta">No encontramos esa dirección. Revisá calle y número, o agregá la localidad (ej.: «Lavalle 1295, San Fernando»).</div>'; return; }
       if (r.opciones) { OPS = r.opciones; caja().innerHTML = '<div class="meta" style="margin-bottom:6px">Esa dirección existe en más de un lugar. ¿Cuál es?</div><div style="display:flex;gap:6px;flex-wrap:wrap">' + OPS.map((o, i) => `<button class="btn btn-ghost" onclick="z2Elegir(${i})">${o.lugar}</button>`).join('') + '</div>'; return; }
       mostrar(r); avisarZ2(estadoZ2(r));
     } catch (e) { console.error('zona 2', e); avisarZ2({ tipo: 'error' }); caja().innerHTML = '<div class="meta">No se pudo consultar el buscador de direcciones. Probá de nuevo.</div>'; }
@@ -5567,7 +5590,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-12-09k';
+const APP_BUILD='2026-12-10a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
