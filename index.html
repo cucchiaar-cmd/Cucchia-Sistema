@@ -781,7 +781,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       </div>
 
       <div class="col done-col">
-        <div class="col-head">LISTOS HOY <span class="count ok" id="cListo">0</span></div>
+        <div class="col-head">LISTOS · POR ENTREGAR O COBRAR <span class="count ok" id="cListo">0</span></div>
         <div id="doneCol"></div>
       </div>
     </div>
@@ -2085,7 +2085,8 @@ function tarjetaPedido(p, esListo, ctx){
       ${p.rappiPedidoId ? `<div class="meta" style="color:var(--rappi);font-weight:700">Rappi #${p.rappiPedidoId}</div>` : ''}
       ${lineaWeb(p)}
       ${potesToggle(p)}<div class="potes">${potesHtml}</div>
-      <div class="ofoot"><div><div class="total">${fmt$(p.total)}</div>${lineaPago(p)}</div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px"><div class="doneflag">✓ Despachado</div><div class="no-print" style="display:flex;gap:6px;align-items:center"><button class="btn btn-ghost btn-xs" onclick="ticket('${p.id}')">Comanda</button>${btnEditar}${btnEliminar}</div></div></div>
+      ${ctx==='tablero' && p.fechaListo && p.fechaListo!==jornadaISO() ? `<div class="meta" style="font-weight:700;color:var(--warn)">del ${fmtFecha(p.fechaListo).slice(0,5)}</div>` : ''}
+      <div class="ofoot"><div><div class="total">${fmt$(p.total)}</div>${lineaPago(p)}${ctx==='tablero' ? lineaEntregado(p) : ''}</div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px"><div class="doneflag">✓ Listo · stock descontado</div><div class="no-print" style="display:flex;gap:6px;align-items:center"><button class="btn btn-ghost btn-xs" onclick="ticket('${p.id}')">Comanda</button>${btnEditar}${btnEliminar}</div></div></div>
     </div>`;
   }
   const dirLinea = (p.cliente&&p.cliente.direccion) ? `<div class="meta">${p.cliente.direccion}${p.cliente.referencia?(' · '+p.cliente.referencia):''}</div>` : '';
@@ -2206,14 +2207,18 @@ function cerrarAlertaStock(){ document.getElementById('modalAlerta').classList.r
 function renderTablero(){
   renderAlertasRappi();
   const okCanal = p => filtroCanalActivo==='all' || p.canalContacto===filtroCanalActivo;
-  const hoyISO = fmtISO(new Date());
+  const jor = jornadaISO();
   const pend = PEDIDOS.filter(p=>p.estado==='pendiente' && okCanal(p)).sort(ordenGrilla); // (01/11) por día y hora de entrega
-  const lst  = PEDIDOS.filter(p=>p.estado==='listo' && p.fechaListo===hoyISO && okCanal(p));
+  // (23/12/2026, Dany) «Listo» descuenta stock pero no cierra: queda en el Tablero hasta entregado (y pagado, si el pago estaba pendiente).
+  // Los cerrados de la jornada (corte 06:00) se ven abajo, más tenues.
+  const abiertos = PEDIDOS.filter(p=>listoAbierto(p) && okCanal(p)).sort((a,b)=>String(a.fechaListo||'').localeCompare(String(b.fechaListo||'')));
+  const cerrados = PEDIDOS.filter(p=>p.estado==='listo' && !listoAbierto(p) && p.fechaListo===jor && okCanal(p));
+  const lst = abiertos.concat(cerrados);
   document.getElementById('cPend').innerText = pend.length;
-  document.getElementById('cListo').innerText = lst.length;
+  document.getElementById('cListo').innerText = abiertos.length;
   { const gt = document.getElementById('grillaTop'); if(gt) gt.innerHTML = pend.length ? grillaEntregas(pend) : ''; } // (03/11, Dany) la Grilla va arriba, a todo el ancho y fija al bajar
   document.getElementById('pendCol').innerHTML = pend.length ? pend.slice().sort(ordenTarjetas).map(p=>tarjetaPedido(p,false,'tablero')).join('') : '<div class="meta" style="padding:8px 4px">Sin pedidos pendientes.</div>';
-  document.getElementById('doneCol').innerHTML = lst.length ? lst.map(p=>tarjetaPedido(p,true,'tablero')).join('') : '<div class="meta" style="padding:8px 4px">Sin despachos hoy todavía. Los días anteriores quedaron en <a onclick="irAHistorial()" style="color:var(--navy);font-weight:700;cursor:pointer">Historial</a>.</div>';
+  document.getElementById('doneCol').innerHTML = lst.length ? (abiertos.map(p=>tarjetaPedido(p,true,'tablero')).join('') + (cerrados.length ? `<div class="meta" style="margin:10px 4px 6px;font-weight:700">Cerrados en la jornada (${cerrados.length})</div><div style="opacity:.55">${cerrados.map(p=>tarjetaPedido(p,true,'tablero')).join('')}</div>` : '')) : '<div class="meta" style="padding:8px 4px">Sin despachos hoy todavía. Los días anteriores quedaron en <a onclick="irAHistorial()" style="color:var(--navy);font-weight:700;cursor:pointer">Historial</a>.</div>';
   if(editingPedidoId) actualizarTotalEdicion();
 }
 function filt(ch, el){
@@ -3494,6 +3499,23 @@ function grillaEntregas(pend){
   const grupos = []; con.forEach(p=>{ const k = diaEntrega(p)+'|'+p.horaEntrega, g = grupos.find(x=>x.k===k); if(g) g.ps.push(p); else grupos.push({k, ps:[p]}); });
   const filas = grupos.map(g=> g.ps.length===1 ? fila(g.ps[0]) : `<div class="meta" style="margin-top:6px;font-weight:700;color:var(--navy)">Viaje ${diaEntrega(g.ps[0])} ${g.ps[0].horaEntrega} · ${g.ps.length} pedidos</div><div style="border-left:2px solid var(--line);padding-left:8px">${g.ps.map(fila).join('')}</div>`).join('');
   return `<div class="order" style="padding:10px 13px 11px"><div class="cli" style="margin-top:0">Grilla de entregas</div>${venc?`<div class="meta" style="color:var(--bad);font-weight:700;margin-top:2px">⚠ ${venc} ${venc>1?'pedidos con la entrega vencida':'pedido con la entrega vencida'}: revisalos o cancelalos</div>`:''}${filas || '<div class="meta">Todavía no hay horarios cargados.</div>'}${sin.length?`<div class="meta" style="margin-top:6px;font-style:italic">Sin hora: ${sin.map(p=>p.numero).join(', ')}</div>`:''}</div>`;
+}
+// (23/12/2026, Dany) Entregado: cierra el pedido «Listo». Rappi / Propio / Gift Card cierran al marcar Listo (no llevan este paso).
+// Solo para pedidos listos desde el 22/12 (los anteriores ya estaban cerrados).
+var LISTO_ENTREGA_DESDE = '2026-12-22';
+function jornadaISO(){ return fechaArgentinaISO(new Date(Date.now() - 6*3600*1000)); } // la jornada cambia a las 06:00
+function sinPasoEntrega(p){ return p.canalVenta==='Rappi' || p.canalVenta==='Propio' || p.canalVenta==='Gift Card' || p.canalVenta==='__giftcard__'; }
+// Sin entregar: listos desde el 22/12 (antes no existía el paso). Sin pagar: listos desde el 01/12 con pago pendiente.
+function listoAbierto(p){ if(p.estado!=='listo') return false; const f = String(p.fechaListo||'');
+  return (f >= LISTO_ENTREGA_DESDE && !sinPasoEntrega(p) && !p.entregado) || (f >= '2026-12-01' && p.pago==='pendiente'); }
+function lineaEntregado(p){
+  if(sinPasoEntrega(p) || String(p.fechaListo||'') < LISTO_ENTREGA_DESDE) return '';
+  const on = !!p.entregado;
+  return `<div class="meta no-print" style="display:flex;align-items:center;gap:7px;margin-top:6px"><span class="sw${on?' on':''}" onclick="toggleEntregado('${p.id}')" title="Marcar como ${on?'no entregado':'entregado'}"><i></i></span><span style="font-weight:700;color:${on?'var(--navy)':'var(--warn)'}">${on?(p.entrega==='Retira'?'Retirado':'Entregado'):(p.entrega==='Retira'?'Sin retirar':'Sin entregar')}</span></div>`;
+}
+async function toggleEntregado(id){
+  const p = PEDIDOS.find(x=>x.id===id); if(!p) return;
+  try{ await updateDoc(doc(db,'pedidos',id), p.entregado ? {entregado:false, tsEntregado:null} : {entregado:true, tsEntregado:serverTimestamp()}); }catch(e){ alert('No se pudo guardar: '+(e.message||e)); }
 }
 function lineaPago(p){
   if(!p.pago) return '';
@@ -5600,7 +5622,7 @@ async function cerrarSesion(){
   d.addEventListener('input', ()=>{ if(!z.value || z.dataset.auto==='1'){ z.value = d.value; z.dataset.auto = '1'; } });
   z.addEventListener('input', ()=>{ z.dataset.auto = z.value ? '0' : '1'; }); })();
 Object.assign(window, {
-  horaManualNorm, fiestasEnvio, fiestasSinCargo, fiestasEnvioManual, fiestasVersion, fiestasVersionEdit,
+  toggleEntregado, horaManualNorm, fiestasEnvio, fiestasSinCargo, fiestasEnvioManual, fiestasVersion, fiestasVersionEdit,
   agregarAComboFiestas, quitarDeComboFiestas, reemplazarEnComboFiestas, agregarAComboFiestasEdit, quitarDeComboFiestasEdit, reemplazarEnComboFiestasEdit,
   telPegado,
   otrosAdd, otrosSet, otrosDel, otrosTraer, otrosTraerVer,
@@ -5628,7 +5650,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-12-22b';
+const APP_BUILD='2026-12-23a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
