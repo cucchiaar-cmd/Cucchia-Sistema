@@ -861,7 +861,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
           <div class="meta" id="pAvisoPropio2" style="display:none;color:var(--bad);margin-top:4px">No aplica en consumo propio.</div>
           <div class="resumen">
             <div class="rline"><span id="rSub">Subtotal (0 potes)</span><span id="rSubV">$0</span></div>
-            <div class="rline" id="wrapDtoAm" style="display:none;align-items:center"><span>Dto.</span><span style="display:inline-flex;align-items:center;gap:5px"><input id="pDtoAm" type="text" inputmode="numeric" maxlength="2" placeholder="0" title="Bonificación de este pedido, a tu criterio (aparte de los descuentos del sistema)" style="width:2.6rem;text-align:center;padding:4px 6px" oninput="this.value=this.value.replace(/\D/g,'');renderCart()"> %</span></div>
+            <div class="rline" id="wrapDtoAm" style="display:none;align-items:center"><span>Dto.</span><span style="display:inline-flex;align-items:center;gap:5px"><input id="pDtoAm" type="text" inputmode="numeric" maxlength="3" placeholder="0" title="Bonificación de este pedido, a tu criterio (aparte de los descuentos del sistema)" style="width:2.6rem;text-align:center;padding:4px 6px" oninput="this.value=this.value.replace(/\D/g,'');renderCart()"> %</span></div>
             <div class="rline" id="rDescLine" style="display:none"><span id="rDescLabel">Descuento</span><span id="rDescV">-$0</span></div>
             <div class="rline"><span>Envío</span><span id="rEnvio">$1.800</span></div>
             <div class="rline tot"><span>TOTAL</span><span id="rTot">$0</span></div>
@@ -1416,7 +1416,7 @@ function lineasCombo(c, canal, n, precioFinal){
 // encima de los descuentos del sistema. Los pedidos viejos con canal Amigos se siguen calculando igual.
 function conBonif(c){ return c==='Landing' || c==='Amigos'; }
 function calcularCarrito(cart, canal, esVip, fecha, dtoAm, comboManual){
-  const fAm = conBonif(canal) ? 1-Math.max(0,Math.min(90,+dtoAm||0))/100 : 1; // descuento a allegados del pedido
+  const fAm = conBonif(canal) ? 1-Math.max(0,Math.min(100,+dtoAm||0))/100 : 1; // descuento a allegados del pedido
   const clavesManual = new Set((comboManual&&comboManual.items||[]).map(it=>claveCart(it.id,it.capacidad||360)));
   const keys = Object.keys(cart).filter(k=>cart[k]>0 && !clavesManual.has(k));
   const lineas = [], combos = [], html = [];
@@ -1450,7 +1450,7 @@ function calcularCarrito(cart, canal, esVip, fecha, dtoAm, comboManual){
     });
     combos.push({id:comboManual.id, nombre:comboManual.nombre, codigo:'', cant:1, precio:comboManual.precio, lista:comboManual.precio, manual:true, items:comboManual.items});
     bruto += comboManual.precio; potes += totalCant;
-    const nombres = comboManual.items.map(it=>(sabor(it.id)||{}).nombre||it.id).join(' + ');
+    const nombres = comboManual.items.map(it=>((sabor(it.id)||{}).nombre||it.id)+((it.capacidad||360)===250?' 250':'')).join(' + ');
     html.push(`<div class="cartline"><span><span class="typetag">Combo</span> ${comboManual.nombre}<span class="meta" style="display:block;font-weight:500;margin-top:2px">${nombres}</span></span><span class="price">${fmt$(comboManual.precio)}</span></div>`);
   }
   const subtotal = Math.round(lineas.reduce((a,x)=>a+x.precioUnit*x.cant,0));
@@ -2371,7 +2371,7 @@ function editarPedido(id, ctx){
   editComboManual = null;
   const combosP = Array.isArray(p.combos) ? p.combos : [];
   combosP.forEach(c=>{
-    if(c.manual){ editComboManual = (c.id===FIESTAS_COMBO.id) ? {...c, nombre:FIESTAS_COMBO.nombre} : c; (c.items||[]).forEach(it=>{ const k=claveCart(it.id,it.capacidad||360); editCart[k]=(editCart[k]||0)+(it.cant||1); }); }
+    if(c.manual){ editComboManual = (c.id===FIESTAS_COMBO.id) ? {...c, nombre:FIESTAS_COMBO.nombre} : (c.id===FIESTAS_COMBO_B.id ? {...c, nombre:FIESTAS_COMBO_B.nombre} : c); (c.items||[]).forEach(it=>{ const k=claveCart(it.id,it.capacidad||360); editCart[k]=(editCart[k]||0)+(it.cant||1); }); }
     else editCart[CB_PFX+c.id] = c.cant;
   });
   p.sabores.forEach(x=>{ if(x.combo && combosP.some(c=>c.id===x.combo)) return; const k=claveCart(x.id,x.capacidad); editCart[k] = (editCart[k]||0) + x.cant; });
@@ -2480,7 +2480,7 @@ function formEdicionPedido(p){
         <option value="Propio" ${p.canalVenta==='Propio'?'selected':''}>Propio (sin cargo)</option>
       </select></div>
     </div>
-    <div class="field"><label>Dto. (%) · bonificación, canal Landing</label><input id="editDtoAm_${p.id}" type="number" min="0" max="90" step="1" placeholder="0" style="width:6rem;text-align:center" value="${p.dtoAmigos||''}" oninput="actualizarTotalEdicion();${sucio}"></div>
+    <div class="field"><label>Dto. (%) · bonificación, canal Landing</label><input id="editDtoAm_${p.id}" type="number" min="0" max="100" step="1" placeholder="0" style="width:6rem;text-align:center" value="${p.dtoAmigos||''}" oninput="actualizarTotalEdicion();${sucio}"></div>
     ${campoEntregaEdicion(p, sucio)}
     <div class="field" id="editWrapDescuento_${p.id}" style="display:none">
       <label style="display:flex;align-items:center;gap:9px;text-transform:none;font-size:13px;font-weight:700;color:var(--navy);letter-spacing:0;margin-bottom:0">
@@ -2575,7 +2575,7 @@ async function guardarPedidoEdicion(id){
 
   const vipSwEl = document.getElementById('editRappiVip_'+id);
   const esVip = (canalVenta==='Rappi' && vipSwEl) ? vipSwEl.classList.contains('on') : false;
-  const dtoAmigos = conBonif(canalVenta) ? Math.max(0,Math.min(90,+(document.getElementById('editDtoAm_'+id)||{}).value||0)) : 0;
+  const dtoAmigos = conBonif(canalVenta) ? Math.max(0,Math.min(100,+(document.getElementById('editDtoAm_'+id)||{}).value||0)) : 0;
   const calc = calcularCarrito(editCart, canalVenta, esVip, p.fecha, dtoAmigos, editComboManual);
   const nuevosSabores = calc.lineas, combosPedido = calc.combos, totalPotes = calc.totalPotes;
   const oxE = otrosTotal(extrasDe(p)); // los «otros» (fuera de carta) se conservan tal cual
@@ -2922,7 +2922,7 @@ function actualizarDescuentoRappi(){
   if(!esRappi){ const sw = document.getElementById('pRappiVip'); if(sw) sw.classList.remove('on'); }
   renderCart();
 }
-function dtoAmActual(){ const c = document.getElementById('pCanalVenta'); if(!c || !conBonif(c.value)) return 0; return Math.max(0, Math.min(90, +(document.getElementById('pDtoAm')||{}).value||0)); }
+function dtoAmActual(){ const c = document.getElementById('pCanalVenta'); if(!c || !conBonif(c.value)) return 0; return Math.max(0, Math.min(100, +(document.getElementById('pDtoAm')||{}).value||0)); }
 function actualizarModoAmigos(){ const c = document.getElementById('pCanalVenta'), w = document.getElementById('wrapDtoAm'); const es = c && conBonif(c.value);
   if(w) w.style.display = es ? '' : 'none'; if(!es){ const i = document.getElementById('pDtoAm'); if(i) i.value=''; } renderCart(); }
 function esVipActual(){
@@ -3146,6 +3146,34 @@ function telPegado(el){ const v = el.value, d = v.replace(/\D/g,''); if(/^\s*\+/
 // cliente: el stock se descuenta de esos sabores desde el vamos (nada de corregir después). Precio fijo $36.000, sin
 // calcular ningún %: en la comanda sale un solo renglón «Combo Felices Fiestas — $36.000» (ver calcularCarrito).
 const FIESTAS_COMBO = {id:'felices-fiestas-2026', nombre:'Felices Fiestas', precio:36000};
+// (22/12/2026, Dany) Variante por falta de stock: 3 × 360 (2 clásicos + 1 de autor) + Sambayón 250 fijo, $34.000. Otra marca para medirla.
+const FIESTAS_COMBO_B = {id:'felices-fiestas-2026-b', nombre:'Felices Fiestas (3 × 360 + Sambayón 250)', precio:34000, sabor250:'sambayon'};
+const fiestasEsB = c => !!c && c.id===FIESTAS_COMBO_B.id;
+// Cambia la versión del combo (a = 4 × 360 · b = variante). Sirve para Cargar (PEGADO_COMBO/pedidoCart) y Editar (editComboManual/editCart).
+function fiestasCambiarVersion(combo, cart, v){
+  if(!combo) return combo;
+  const sacar = i => { const it = combo.items[i], k = claveCart(it.id, it.capacidad||360); cart[k] = Math.max(0,(cart[k]||0)-(it.cant||1)); combo.items.splice(i,1); };
+  if(v==='b' && !fiestasEsB(combo)){
+    const s250 = sabor(FIESTAS_COMBO_B.sabor250);
+    if(!s250){ alert('No encuentro el Sambayón en la carta: no se puede armar la variante.'); return combo; }
+    const autores = combo.items.map((it,i)=>({it,i})).filter(x=>!x.it.fijo && (sabor(x.it.id)||{}).linea==='De Autor');
+    for(let n=autores.length-1; n>=1; n--) sacar(autores[n].i); // queda 1 de autor
+    const sam = combo.items.findIndex(it=>!it.fijo && it.id===FIESTAS_COMBO_B.sabor250); if(sam>=0) sacar(sam); // el Sambayón 360 no puede ir junto al 250
+    combo.items.push({id:FIESTAS_COMBO_B.sabor250, capacidad:250, cant:1, fijo:true});
+    const k = claveCart(FIESTAS_COMBO_B.sabor250,250); cart[k] = (cart[k]||0)+1;
+    Object.assign(combo, {id:FIESTAS_COMBO_B.id, nombre:FIESTAS_COMBO_B.nombre, precio:FIESTAS_COMBO_B.precio});
+  } else if(v==='a' && fiestasEsB(combo)){
+    for(let i=combo.items.length-1; i>=0; i--) if(combo.items[i].fijo) sacar(i);
+    Object.assign(combo, {id:FIESTAS_COMBO.id, nombre:FIESTAS_COMBO.nombre, precio:FIESTAS_COMBO.precio});
+  }
+  return combo;
+}
+function fiestasVersionHTML(combo, fn){ const b = fiestasEsB(combo);
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button type="button" class="btn btn-xs ${b?'btn-ghost':'btn-pri'}" onclick="${fn}('a')">4 × 360 · $36.000</button><button type="button" class="btn btn-xs ${b?'btn-pri':'btn-ghost'}" onclick="${fn}('b')">3 × 360 + Sambayón 250 · $34.000</button></div>`; }
+function fiestasFilaFija(it){ const s = sabor(it.id);
+  return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span class="sw-c" style="background:${s?s.color:'var(--navy)'};display:inline-block;width:10px;height:10px;border-radius:50%;flex:none"></span><span style="flex:1">${s?s.nombre:it.id} · 250ml <span class="meta">(fijo de la variante)</span></span></div>`; }
+function fiestasVersion(v){ fiestasCambiarVersion(PEGADO_COMBO, pedidoCart, v); renderCart(); }
+function fiestasVersionEdit(pedidoId, v){ fiestasCambiarVersion(editComboManual, editCart, v); renderFiestasPanelEdit(pedidoId); if(typeof actualizarTotalEdicion==='function') actualizarTotalEdicion(pedidoId); }
 // (09/12/2026, Dany) Variantes cortas para cargarlo a mano: «combo», «fiestas», «felices», «combo fiestas», «felices fiestas»…
 // Solas (todo el texto es eso) activan el combo; dentro de un mensaje largo solo cuenta «combo felices fiestas»,
 // para no confundir un pedido web normal que traiga la palabra «combo».
@@ -3228,13 +3256,17 @@ function avisoZonaFiestas(st){
     const motivo = {fuera:`Fuera de zona (${st.kmTxt||''}).`, sinAltura:'El buscador no ubica esa altura exacta.', noencontrada:'No encontré la dirección.', error:'No se pudo consultar el buscador de direcciones.'}[st.tipo] || 'No se pudo ubicar la dirección.';
     body.innerHTML = `<h3 style="color:var(--bad)">⚠ Revisá la dirección del combo</h3>
       <div class="meta" style="margin:4px 0 8px">${st.texto||document.getElementById('z2Dir').value||''}</div>
-      <div style="font-size:13px;margin-bottom:12px">${motivo} Confirmá la zona en «⑤ Consulta zona 2». Si cobrás envío, cargalo en «Otros».</div>
-      <div class="actions"><button class="btn btn-ghost" onclick="fiestasSinCargo()">Sin cargo de envío</button><button class="btn btn-pri" onclick="cerrarAlertaStock()">Entendido</button></div>`;
+      <div style="font-size:13px;margin-bottom:10px">${motivo} Confirmá la zona en «⑤ Consulta zona 2».</div>
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:12px"><span style="font-size:13px">Envío $</span><input id="fxEnvManual" type="text" inputmode="numeric" placeholder="monto" style="width:7rem;text-align:center" oninput="this.value=this.value.replace(/\D/g,'')" onkeydown="if(event.key==='Enter')fiestasEnvioManual()"><button class="btn btn-pri" onclick="fiestasEnvioManual()">Cobrar</button></div>
+      <div class="actions"><button class="btn btn-ghost" onclick="fiestasSinCargo()">Sin cargo de envío</button><button class="btn btn-ghost" onclick="cerrarAlertaStock()">Cerrar</button></div>`;
   }
   document.getElementById('modalAlerta').classList.add('show');
 }
 // Combo con Delivery: el envío queda «a definir» hasta confirmar zona 1 o que Dany decida (09/12/2026).
 function fiestasEnvioPendiente(){ return !!PEGADO_COMBO && !FIESTAS_ENVIO && !(FIESTAS_ZONA && FIESTAS_ZONA.tipo==='z1'); }
+function fiestasEnvioManual(){ const v = +((document.getElementById('fxEnvManual')||{}).value||0);
+  if(!(v>0)){ alert('Escribí el monto del envío (o tocá «Sin cargo de envío»).'); return; }
+  FIESTAS_ENVIO = {cobrar:true, monto:v}; cerrarAlertaStock(); renderCart(); }
 function fiestasSinCargo(){ FIESTAS_ENVIO = {cobrar:false}; cerrarAlertaStock(); renderCart(); }
 function fiestasEnvio(cobrar){
   const st = FIESTAS_ZONA; if(!st || st.tipo!=='z2') return;
@@ -3248,8 +3280,8 @@ function renderFiestasPanel(){
   if(!box || !cont) return;
   if(!PEGADO_COMBO){ box.style.display = 'none'; cont.innerHTML = ''; return; }
   box.style.display = '';
-  const items = PEGADO_COMBO.items;
-  const porLinea = ln => items.map((it,i)=>({it,i})).filter(x=>(sabor(x.it.id)||{}).linea===ln);
+  const items = PEGADO_COMBO.items, esB = fiestasEsB(PEGADO_COMBO);
+  const porLinea = ln => items.map((it,i)=>({it,i})).filter(x=>!x.it.fijo && (sabor(x.it.id)||{}).linea===ln);
   const fila = (it,i) => { const s = sabor(it.id);
     const ln = s ? s.linea : null, usados = new Set(items.map(x=>x.id));
     const opts = ln ? SABORES.filter(x=>x.activo!==false && x.linea===ln && !usados.has(x.id)) : [];
@@ -3258,9 +3290,9 @@ function renderFiestasPanel(){
   const selector = ln => { const usados = new Set(items.map(it=>it.id));
     const opts = SABORES.filter(s=>s.activo!==false && s.linea===ln && !usados.has(s.id));
     return `<select onchange="if(this.value) agregarAComboFiestas(this.value); this.value='';" style="margin-top:2px;width:100%"><option value="">+ agregar ${ln}</option>${opts.map(s=>`<option value="${s.id}">${s.nombre}</option>`).join('')}</select>`; };
-  const bloque = ln => { const xs = porLinea(ln);
-    return `<div class="meta" style="font-weight:700;margin:6px 0 2px">${ln} (${xs.length}/2)</div>` + xs.map(x=>fila(x.it,x.i)).join('') + (xs.length<2 ? selector(ln) : ''); };
-  cont.innerHTML = bloque('Clásicos') + bloque('De Autor') + `<div class="meta" style="margin-top:6px">Total del combo: ${fmt$(PEGADO_COMBO.precio)} (fijo).</div>`;
+  const bloque = ln => { const xs = porLinea(ln), max = (esB && ln==='De Autor') ? 1 : 2;
+    return `<div class="meta" style="font-weight:700;margin:6px 0 2px">${ln} (${xs.length}/${max})</div>` + xs.map(x=>fila(x.it,x.i)).join('') + (xs.length<max ? selector(ln) : '') + (ln==='De Autor' ? items.filter(it=>it.fijo).map(fiestasFilaFija).join('') : ''); };
+  cont.innerHTML = fiestasVersionHTML(PEGADO_COMBO, 'fiestasVersion') + bloque('Clásicos') + bloque('De Autor') + `<div class="meta" style="margin-top:6px">Total del combo: ${fmt$(PEGADO_COMBO.precio)} (fijo).</div>`;
 }
 function quitarDeComboFiestas(i){
   if(!PEGADO_COMBO || !PEGADO_COMBO.items[i]) return;
@@ -3296,8 +3328,8 @@ function renderFiestasPanelEdit(pedidoId){
   if(!box || !cont) return;
   if(!editComboManual || !(editComboManual.items||[]).length){ box.style.display = 'none'; cont.innerHTML = ''; return; }
   box.style.display = '';
-  const items = editComboManual.items;
-  const porLinea = ln => items.map((it,i)=>({it,i})).filter(x=>(sabor(x.it.id)||{}).linea===ln);
+  const items = editComboManual.items, esB = fiestasEsB(editComboManual);
+  const porLinea = ln => items.map((it,i)=>({it,i})).filter(x=>!x.it.fijo && (sabor(x.it.id)||{}).linea===ln);
   const fila = (it,i) => { const s = sabor(it.id);
     const ln = s ? s.linea : null, usados = new Set(items.map(x=>x.id));
     const opts = ln ? SABORES.filter(x=>x.activo!==false && x.linea===ln && !usados.has(x.id)) : [];
@@ -3306,9 +3338,9 @@ function renderFiestasPanelEdit(pedidoId){
   const selector = ln => { const usados = new Set(items.map(it=>it.id));
     const opts = SABORES.filter(s=>s.activo!==false && s.linea===ln && !usados.has(s.id));
     return `<select onchange="if(this.value) agregarAComboFiestasEdit('${pedidoId}',this.value); this.value='';" style="margin-top:2px;width:100%"><option value="">+ agregar ${ln}</option>${opts.map(s=>`<option value="${s.id}">${s.nombre}</option>`).join('')}</select>`; };
-  const bloque = ln => { const xs = porLinea(ln);
-    return `<div class="meta" style="font-weight:700;margin:6px 0 2px">${ln} (${xs.length}/2)</div>` + xs.map(x=>fila(x.it,x.i)).join('') + (xs.length<2 ? selector(ln) : ''); };
-  cont.innerHTML = bloque('Clásicos') + bloque('De Autor') + `<div class="meta" style="margin-top:6px">Total del combo: ${fmt$(editComboManual.precio)} (fijo).</div>`;
+  const bloque = ln => { const xs = porLinea(ln), max = (esB && ln==='De Autor') ? 1 : 2;
+    return `<div class="meta" style="font-weight:700;margin:6px 0 2px">${ln} (${xs.length}/${max})</div>` + xs.map(x=>fila(x.it,x.i)).join('') + (xs.length<max ? selector(ln) : '') + (ln==='De Autor' ? items.filter(it=>it.fijo).map(fiestasFilaFija).join('') : ''); };
+  cont.innerHTML = fiestasVersionHTML(editComboManual, `fiestasVersionEdit.bind(null,'${pedidoId}')`) + bloque('Clásicos') + bloque('De Autor') + `<div class="meta" style="margin-top:6px">Total del combo: ${fmt$(editComboManual.precio)} (fijo).</div>`;
 }
 function quitarDeComboFiestasEdit(pedidoId, i){
   if(!editComboManual || !editComboManual.items[i]) return;
@@ -3471,7 +3503,7 @@ async function togglePago(id){
 // Subtotal = su suma, al final «Descuentos» (web, combos, promos) y «Bonificación» (solo el % Amigos del pedido), en $.
 // Pedidos viejos sin precio de lista guardado: el renglón sale con lo cobrado (como antes).
 function salidaPedido(p){
-  const d = conBonif(p.canalVenta) ? (+p.dtoAmigos||0) : 0, k = d ? 1/(1-d/100) : 1;
+  const d = conBonif(p.canalVenta) ? (+p.dtoAmigos||0) : 0, k = (d && d<100) ? 1/(1-d/100) : 1; // (22/12/2026) 100 % = bonificación total: sin dividir por cero
   const lu = (x, pr) => x.lista!=null ? x.lista : Math.round((x.precioUnit!=null ? x.precioUnit : pr)*k);
   const lc = c => c.lista!=null ? c.lista : Math.round(c.precio*k);
   let sub = 0;
@@ -5562,7 +5594,7 @@ async function cerrarSesion(){
   d.addEventListener('input', ()=>{ if(!z.value || z.dataset.auto==='1'){ z.value = d.value; z.dataset.auto = '1'; } });
   z.addEventListener('input', ()=>{ z.dataset.auto = z.value ? '0' : '1'; }); })();
 Object.assign(window, {
-  fiestasEnvio, fiestasSinCargo,
+  fiestasEnvio, fiestasSinCargo, fiestasEnvioManual, fiestasVersion, fiestasVersionEdit,
   agregarAComboFiestas, quitarDeComboFiestas, reemplazarEnComboFiestas, agregarAComboFiestasEdit, quitarDeComboFiestasEdit, reemplazarEnComboFiestasEdit,
   telPegado,
   otrosAdd, otrosSet, otrosDel, otrosTraer, otrosTraerVer,
@@ -5590,7 +5622,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-12-10a';
+const APP_BUILD='2026-12-22a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
