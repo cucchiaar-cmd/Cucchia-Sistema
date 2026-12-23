@@ -3048,8 +3048,12 @@ function agendaGridHTML(off, selHora, pickPre, excluir){
   return { fr, ini, fin, nom, html: (pzD ? `<div class="meta" style="color:var(--bad);font-weight:700;margin-bottom:8px">⚠ Pausa programada en la web (${pzD.tipo==='cerrado'?'no toma pedidos':'sin entregas'}) del ${fmtFecha(pzD.desde).slice(0,5)} al ${fmtFecha(pzD.hasta).slice(0,5)}</div>` : '') + `<div class="ag-grid">` + turnos.map(h=>{ const ps = porHora[h]||[], sel = selHora===h, pas = pasado(h) && !sel;
     const quien = (ps.length>1?'<b style="display:inline;color:var(--navy)">Viaje ·</b> ':'')+ps.map(p=>`${p.numero} ${((p.cliente&&p.cliente.nombre)||'').split(' ')[0]}`).join(' · ');
     return `<div class="ag-t fr${ps.length?' oc':''}${sel?' sel':''}${pas?' pas':''}"${pas?'':` onclick="${pickPre}'${h}')"`} title="${ps.map(p=>p.numero+' '+((p.cliente&&p.cliente.nombre)||'')+(p.cliente&&p.cliente.direccion?' · '+p.cliente.direccion:'')).join('\n').replace(/"/g,'&quot;')}"><b>${h}</b><span>${sel?'<b style="display:inline;color:var(--navy)">← este pedido</b>'+(ps.length?' · ':''):''}${ps.length?quien:(sel||pas?'':'libre')}</span></div>`; }).join('') + `</div>`
-    + (ped.filter(p=>!p.horaEntrega).length ? `<div class="meta" style="margin-top:8px;font-style:italic">Sin hora (${nom}): ${ped.filter(p=>!p.horaEntrega).map(p=>p.numero).join(', ')}</div>` : '') };
+    + (ped.filter(p=>!p.horaEntrega).length ? `<div class="meta" style="margin-top:8px;font-style:italic">Sin hora (${nom}): ${ped.filter(p=>!p.horaEntrega).map(p=>p.numero).join(', ')}</div>` : '')
+    // (22/12/2026, Dany) Entregas fuera del horario (fiestas): hora escrita a mano, queda como turno del pedido
+    + `<div style="display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap"><span class="meta" style="font-weight:700">Otro horario</span><input type="text" inputmode="numeric" placeholder="ej. 10:30" style="width:6rem;text-align:center" onkeydown="if(event.key==='Enter'){event.preventDefault();this.nextElementSibling.click();}"><button type="button" class="btn btn-ghost btn-xs" onclick="(function(b){ const v = horaManualNorm(b.previousElementSibling.value); if(!v){ alert('Hora no válida: usá 24 h, por ejemplo 10:30'); return; } ${pickPre}v); })(this)">Usar</button></div>` };
 }
+// «10», «1030», «10.30», «10:30» → «10:30» (00:00–23:59); si no, ''
+function horaManualNorm(v){ const m = String(v||'').trim().replace(/\s*hs?$/i,'').replace('.',':').match(/^(\d{1,2})(?::?(\d{2}))?$/); if(!m) return ''; const h = +m[1], mi = +(m[2]||0); if(h>23 || mi>59) return ''; return String(h).padStart(2,'0')+':'+String(mi).padStart(2,'0'); }
 function pintarAgenda(){
   const el = document.getElementById('agendaDia'), box = document.getElementById('boxAgenda'), dd = document.getElementById('agendaDias'); if(!el) return;
   const canal = (document.getElementById('pCanalVenta')||{}).value||'Landing';
@@ -3454,7 +3458,7 @@ function lineaHoraEntrega(p){
   otros.forEach(x=>{ if(!turnos.includes(x.horaEntrega)) turnos.push(x.horaEntrega); }); if(p.horaEntrega && !turnos.includes(p.horaEntrega)) turnos.push(p.horaEntrega); turnos.sort();
   const ahora = off===0 ? (()=>{ const t = new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date()); return (+t.find(x=>x.type==='hour').value%24)*60 + (+t.find(x=>x.type==='minute').value); })() : -1;
   const selH = p.horaEntrega||'';
-  const horas = `<option value="" ${selH?'':'selected'}>— hora —</option>` + turnos.map(h=>{ const [a,b] = h.split(':').map(Number), pas = a*60+b < ahora && h!==selH, ps = otros.filter(x=>x.horaEntrega===h);
+  const horas = `<option value="" ${selH?'':'selected'}>— hora —</option><option value="__otra">otra hora…</option>` + turnos.map(h=>{ const [a,b] = h.split(':').map(Number), pas = a*60+b < ahora && h!==selH, ps = otros.filter(x=>x.horaEntrega===h);
     return `<option value="${h}" ${h===selH?'selected':''} ${pas?'disabled':''}>${h}${ps.length?' · viaje con '+ps.map(x=>x.numero+' '+((x.cliente&&x.cliente.nombre)||'').split(' ')[0]).join(', '):''}</option>`; }).join('');
   return `<div class="meta no-print" style="display:flex;align-items:center;gap:7px;margin-top:6px;flex-wrap:wrap"><span style="font-weight:700;color:var(--navy)">${p.entrega==='Retira'?'Retira':'Entrega'}</span>
     <select id="tjDia_${p.id}" onchange="setEntregaTarjeta('${p.id}')" style="width:auto;padding:3px 6px;font-size:12px">${dias}</select>
@@ -3468,7 +3472,9 @@ const origEntrega = p => p.entregaOrig ? {} : { entregaOrig: { e: p.entregaProgr
 async function restablecerEntrega(id){ const p = PEDIDOS.find(x=>x.id===id); if(!p || !p.entregaOrig) return;
   try{ await updateDoc(doc(db,'pedidos',id), { entregaProgramada: p.entregaOrig.e||null, horaEntrega: p.entregaOrig.h||null, entregaOrig: null }); }catch(e){ alert('No se pudo guardar: '+(e.message||e)); } }
 async function setEntregaTarjeta(id){ const p = PEDIDOS.find(x=>x.id===id); if(!p) return;
-  const d = (document.getElementById('tjDia_'+id)||{}).value, h = (document.getElementById('tjHora_'+id)||{}).value || null;
+  const d = (document.getElementById('tjDia_'+id)||{}).value; let h = (document.getElementById('tjHora_'+id)||{}).value || null;
+  if(h==='__otra'){ h = horaManualNorm(prompt('Hora de entrega (24 h, por ejemplo 10:30):', p.horaEntrega||''));
+    if(!h){ const sel = document.getElementById('tjHora_'+id); if(sel) sel.value = p.horaEntrega||''; return; } }
   let upd;
   if(d==='keep') upd = { horaEntrega: h };
   else { const o = +d, prev = offEntrega(p);
@@ -5594,7 +5600,7 @@ async function cerrarSesion(){
   d.addEventListener('input', ()=>{ if(!z.value || z.dataset.auto==='1'){ z.value = d.value; z.dataset.auto = '1'; } });
   z.addEventListener('input', ()=>{ z.dataset.auto = z.value ? '0' : '1'; }); })();
 Object.assign(window, {
-  fiestasEnvio, fiestasSinCargo, fiestasEnvioManual, fiestasVersion, fiestasVersionEdit,
+  horaManualNorm, fiestasEnvio, fiestasSinCargo, fiestasEnvioManual, fiestasVersion, fiestasVersionEdit,
   agregarAComboFiestas, quitarDeComboFiestas, reemplazarEnComboFiestas, agregarAComboFiestasEdit, quitarDeComboFiestasEdit, reemplazarEnComboFiestasEdit,
   telPegado,
   otrosAdd, otrosSet, otrosDel, otrosTraer, otrosTraerVer,
@@ -5622,7 +5628,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-12-22a';
+const APP_BUILD='2026-12-22b';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
