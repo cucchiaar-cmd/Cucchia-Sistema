@@ -3183,7 +3183,7 @@ function pubPlan(){
     const v=VSAB.find(s=>s.id===id)||{}, x=precios(p,'360'), m250=p.medidas?.['250'];
     const d={nombre:p.nombre,linea:p.linea==='autor'?'De Autor':'Clásicos',precioLanding:x.L,precioRappi:x.R,ofrece250:!!m250?.activa}; // (30/10) sin precios Amigos: en Ventas = Landing − % del pedido
     if(m250?.activa){ const y=precios(p,'250'); Object.assign(d,{precio250Landing:y.L,precio250Rappi:y.R}); }
-    if(nuevo){ d.color=p.color||'#C8965A'; d.activo=p.estado==='activo'; } else if(p.estado==='fuera') d.activo=false;
+    if(nuevo){ d.color=p.color||'#C8965A'; d.activo=p.estado==='activo'; } else if(p.estado==='fuera') d.activo=false; else if(p.estado==='activo') d.activo=true; // (29/12/2026) volver a la carta también se publica
     const ch=Object.keys(PUB_LBL).filter(k=>k in d&&JSON.stringify(v[k]??null)!==JSON.stringify(d[k]));
     out.push({p,id,nuevo,v,d,ch});
   });
@@ -3347,7 +3347,7 @@ window.addEventListener('beforeunload',e=>{ if(wDirty||parDirty){ e.preventDefau
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo y Finanzas deja de publicar (web y Ventas) hasta recargar.
-const APP_BUILD='2026-11-27a';
+const APP_BUILD='2026-12-29a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
