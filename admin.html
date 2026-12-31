@@ -2585,6 +2585,23 @@ const whPub=()=>({t:{atencion:WH.atencion,entrega:WH.entrega},esp:WH.esp.filter(
 const whJornada=()=>{ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()), g=t=>p.find(x=>x.type===t).value;
   let iso=g('year')+'-'+g('month')+'-'+g('day'), min=(+g('hour'))*60+(+g('minute')); if(min<WH_MIN_INI){ iso=whIsoMas(iso,-1); min+=1440; } return {iso,min}; };
 const whTurnos=(H,t,iso)=>{ const e=(H.esp||[]).find(x=>x.f===iso); return whLista(e?e[t]:H[t][whDowW(iso)]); };
+// 08 · Generales (30/10/2026): adm_params/web.{whatsapp, instagram, eventosAnticip}. Eventos activo/«Próximamente» NO se maneja acá (Dany: una vez activo no vuelve atrás; se cambia en el código de la landing, EVENTOS_ACTIVO). Valores por defecto = los de la landing hasta hoy.
+const webGnDef=()=>({wa:WEBCFG.whatsapp||'5491137579414',ig:WEBCFG.instagram||'cucchia.ar',ant:WEBCFG.eventosAnticip??15});
+// WhatsApp: se guarda como 549 + código de área + número (13 dígitos). Acepta «11 3757-9414», «+54 9 11 …», «5491137579414».
+const waNorm=v=>{ let d=String(v||'').replace(/\D/g,''); if(d.startsWith('0')) d=d.slice(1);
+  if(d.length===13&&d.startsWith('549')) d=d.slice(3); else if(d.length===12&&d.startsWith('54')) d=d.slice(2);
+  if(d.length===12&&d.startsWith('1115')) d='11'+d.slice(4); // «11 15 3757 9414»
+  return /^(11\d{8}|[23]\d{9})$/.test(d)?'549'+d:null; }; // códigos de área argentinos: 11, 2xx(x), 3xx(x)
+const waFmt=d=>{ const r=d.slice(3); return '+54 9 '+(r.startsWith('11')?'11 '+r.slice(2,6)+'-'+r.slice(6):r.slice(0,-4)+'-'+r.slice(-4)); };
+const igNorm=v=>{ const u=String(v||'').trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i,'').replace(/^@/,'').replace(/\/.*$/,''); return /^[A-Za-z0-9._]{1,30}$/.test(u)?u:null; };
+// 04 · Descuentos (30/10/2026, Dany): % por línea (360 / 250 / producto por unidad) con fecha desde y hasta («con fecha definida me
+// asegura la desactivación segura»). Sin fecha de fin no se aplica. Se guarda en el producto (webDsc / webDsc250) y, para Ventas, en
+// adm_params/web.descuentos = {'<id de Ventas>@<360|250>': {pct, desde, hasta}}. La web y Ventas chequean la fecha solas.
+const dscCampo=m=>m==='250'?'webDsc250':'webDsc';
+const dscOf=(p,m)=>{ const x=p[dscCampo(m)]; return x&&+x.pct>0?{pct:+x.pct,desde:x.desde||'',hasta:x.hasta||''}:{pct:0,desde:'',hasta:''}; };
+const dscOk=x=>!!x&&+x.pct>0&&+x.pct<100&&!!x.hasta&&(!x.desde||x.desde<=x.hasta);
+const dscEstado=x=>{ if(!x||!(+x.pct>0)) return ''; if(!x.hasta) return 'sinfin'; if(x.desde&&x.desde>x.hasta) return 'fechas'; const h=hoyAR(); return x.hasta<h?'vencido':(x.desde&&x.desde>h)?'prog':'vig'; };
+const dscVig=x=>dscOk(x)&&dscEstado(x)==='vig';
 const whResumen=t=>{ const r=WH_DIAS.filter(d=>WH[t][d].on).length; return r?r+' día'+(r===1?'':'s'):'cerrado'; };
 function webPaint(){ const b=el('btnWeb'); b.dataset.state=webDirty?'dirty':'saved'; b.textContent=webDirty?'Guardar cambios':'Guardado ✓'; el('sbWeb').classList.toggle('dirty',webDirty); el('sbWTit').textContent=webDirty?'Cambios sin guardar':'Todo guardado'; el('sbWTit').style.color=webDirty?'#FF441F':'var(--navy)'; el('sbWTxt').textContent=webDirty?'Se ven en la vista previa · si están bien, guardalos':'Datos de la web vigentes'; }
 const wDirtySet=()=>{ webDirty=true; webPaint(); };
@@ -3368,7 +3385,7 @@ window.addEventListener('beforeunload',e=>{ if(wDirty||parDirty){ e.preventDefau
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo y Finanzas deja de publicar (web y Ventas) hasta recargar.
-const APP_BUILD='2026-12-31a';
+const APP_BUILD='2026-12-31b';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
