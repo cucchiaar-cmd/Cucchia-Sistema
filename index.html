@@ -1251,7 +1251,8 @@ function fmtISO(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2
 // (17/11/2026, Dany) horas siempre en 24 h. Los pedidos viejos guardaron «06:52 p. m.»: se muestran como «18:52».
 function hora24(h){ h=String(h||'').trim(); const m=h.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])\.?\s*m\.?$/i); if(!m) return h; let H=+m[1]%12; if(/p/i.test(m[3])) H+=12; return String(H).padStart(2,'0')+':'+m[2]; }
 const horaAR=()=>new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
-function fechaArgentinaISO(d){ return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(d||new Date()); }
+// (31/12/2026, Dany) sin fecha = la jornada: el día operativo cambia a las 06:00 (lo de 00 a 06 es del día anterior)
+function fechaArgentinaISO(d){ return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(d||new Date(Date.now()-6*3600*1000)); }
 
 /* ===================== NAV / TABS ===================== */
 function go(id,el){
@@ -2532,7 +2533,7 @@ function campoEntregaEdicion(p, sucio){
 function edAgHTML(id){ const A = ED_AG[id]; if(!A) return ''; const G = agendaGridHTML(A.off, A.hora, `edAgTurno('${id}',`, id);
   setTimeout(()=>{ const d = document.getElementById('editAgDias_'+id); if(d) d.innerHTML = agendaDiasHTML(A.off, `edAgDia('${id}',`);
     const r = document.getElementById('editAgRes_'+id); if(r) r.textContent = A.hora ? '· '+(A.off===0?'hoy':agNombre(A.off))+' '+A.hora+' a '+sumaMin(A.hora,30) : '· elegí un horario'; }, 0);
-  return G.html + `<div class="meta" style="margin-top:6px">Salidas ${minHHMM(G.ini)} a ${G.fin>=1440?'24:00':minHHMM(G.fin)} hs${G.fr?'':' (ese día no hay entregas cargadas)'} · mismo horario = mismo viaje · al cliente, media hora de margen.</div>`; }
+  return G.html + `<div class="meta" style="margin-top:6px">Salidas ${G.txt} hs${G.fr?'':' (ese día no hay entregas cargadas)'} · mismo horario = mismo viaje · al cliente, media hora de margen.</div>`; }
 function edAgPintar(id){ const el = document.getElementById('editAg_'+id); if(el) el.innerHTML = edAgHTML(id); const A = ED_AG[id]; if(A && A.sucio) try{ new Function(A.sucio)(); }catch(e){} }
 function edAgRestablecer(id){ const p = PEDIDOS.find(x=>x.id===id), A = ED_AG[id]; if(!p || !A) return;
   const O = p.entregaOrig ? { entregaProgramada: p.entregaOrig.e, horaEntrega: p.entregaOrig.h } : { entregaProgramada: p.entregaProgramada, horaEntrega: p.horaEntrega };
@@ -3028,7 +3029,19 @@ const DIAS_V = ['domingo','lunes','martes','miércoles','jueves','viernes','sáb
 const minHHMM = m => String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 // Horarios de Finanzas: [7] de {on,d,h} (minutos) o {dia:[d,h]} → {dia:[d,h]} solo los días con entrega
 function normHorario(x){ const r = {}; if(Array.isArray(x)) x.forEach((v,d)=>{ if(v && v.on && +v.h>+v.d) r[d] = [+v.d,+v.h]; }); else if(x && typeof x==='object') Object.entries(x).forEach(([d,v])=>{ if(Array.isArray(v)) r[d] = [+v[0],+v[1]]; }); return r; }
-function hoyIdx(){ const w = new Intl.DateTimeFormat('en-US',{timeZone:'America/Argentina/Buenos_Aires',weekday:'short'}).format(new Date()); return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(w); }
+function hoyIdx(){ const [y,m,d] = fechaArgentinaISO().split('-').map(Number); return new Date(Date.UTC(y,m-1,d)).getUTCDay(); } // día de la jornada
+// Hora «HH:MM» en minutos de la jornada: de 00:00 a 05:59 cuenta como el final del día anterior (24:00–29:59)
+function horaMin(h){ const [a,b] = String(h||'').split(':').map(Number); const m = (a||0)*60+(b||0); return m < 360 ? m+1440 : m; }
+const cmpHora = (a,b) => horaMin(a)-horaMin(b);
+function ahoraJornadaMin(){ const p = new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date()); const m = (+p.find(x=>x.type==='hour').value%24)*60 + (+p.find(x=>x.type==='minute').value); return m < 360 ? m+1440 : m; }
+// Turnos de entrega de una fecha (Finanzas → 07 · Horarios v2): fecha especial si la hay; si no, el semanal. Formato viejo como respaldo.
+let HOR_WEB = null;
+function turnosEntrega(iso){ const ok = x => x && x.d>=360 && x.d<1440 && x.h>x.d && x.h<=1800;
+  const lista = o => (o && o.on ? (o.l||[]).map(x=>({d:+x.d,h:+x.h})).filter(ok).sort((a,b)=>a.d-b.d) : []);
+  const [y,m,d] = iso.split('-').map(Number), dow = new Date(Date.UTC(y,m-1,d)).getUTCDay();
+  if(HOR_WEB && HOR_WEB.t){ const e = (HOR_WEB.esp||[]).find(x=>x.f===iso); return lista(e ? e.entrega : (HOR_WEB.t.entrega||[])[dow]); }
+  const fr = HORARIO_ENT[dow]; return fr ? [{d:fr[0], h:fr[1]}] : []; }
+function txtTurnos(l){ return l.map(x=>minHHMM(x.d)+' a '+(x.h===1440?'24:00':minHHMM(x.h))).join(' y '); }
 function agOffset(){ if(AG_OFF!=null) return AG_OFF; const d = PEGADO && PEGADO.entregaDia ? String(PEGADO.entregaDia).split(/\s+/)[0].toLowerCase() : 'hoy';
   const k = DIAS_V.indexOf(d); return k<0 ? 0 : (k-hoyIdx()+7)%7; }
 const agNombre = off => off===0 ? 'hoy' : DIAS_V[(hoyIdx()+off)%7];
@@ -3041,16 +3054,16 @@ function elegirTurno(h){ HORA_CARGA = (HORA_CARGA===h) ? '' : h; pintarAgenda();
 // pickPre / diaPre: inicio del onclick («elegirTurno(» en la carga, «edAgTurno('id',» al editar). excluir: id del pedido que se edita.
 function agendaDiasHTML(off, diaPre){ return [0,1,2,3,4,5,6].map(o=>`<button type="button" class="btn btn-xs ${o===off?'btn-pri':'btn-ghost'}" onclick="${diaPre}${o})">${o===0?'Hoy':o===1?'Mañana':DIAS_V[(hoyIdx()+o)%7].replace(/^./,c=>c.toUpperCase())}</button>`).join(''); }
 function agendaGridHTML(off, selHora, pickPre, excluir){
-  const nom = agNombre(off), fr = HORARIO_ENT[(hoyIdx()+off)%7];
-  const ini = fr ? fr[0] : 1200, fin = fr ? fr[1] : 1440;
+  const nom = agNombre(off), lt = turnosEntrega(isoMas(fechaArgentinaISO(), off)), fr = lt.length ? lt : null, LT = lt.length ? lt : [{d:1200,h:1440}];
+  const ini = LT[0].d, fin = Math.max(...LT.map(x=>x.h));
   const ped = PEDIDOS.filter(p=>p.estado==='pendiente' && p.id!==excluir && p.canalVenta!=='Rappi' && p.canalVenta!=='Gift Card' && p.entrega!=='Retira' && diaEntrega(p)===nom);
   const porHora = {}; ped.filter(p=>p.horaEntrega).forEach(p=>{ (porHora[p.horaEntrega] = porHora[p.horaEntrega]||[]).push(p); });
-  const turnos = []; for(let m=ini; m<fin; m+=10) turnos.push(minHHMM(m));
-  Object.keys(porHora).forEach(h=>{ if(!turnos.includes(h)) turnos.push(h); }); if(selHora && !turnos.includes(selHora)) turnos.push(selHora); turnos.sort();
-  const ahora = off===0 ? (()=>{ const p = new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date()); return (+p.find(x=>x.type==='hour').value%24)*60 + (+p.find(x=>x.type==='minute').value); })() : -1;
-  const pasado = h => { const [a,b] = h.split(':').map(Number); return a*60+b < ahora; };
+  const turnos = []; LT.forEach(t=>{ for(let m=t.d; m<t.h; m+=10){ const h = minHHMM(m); if(!turnos.includes(h)) turnos.push(h); } });
+  Object.keys(porHora).forEach(h=>{ if(!turnos.includes(h)) turnos.push(h); }); if(selHora && !turnos.includes(selHora)) turnos.push(selHora); turnos.sort(cmpHora);
+  const ahora = off===0 ? ahoraJornadaMin() : -1;
+  const pasado = h => horaMin(h) < ahora;
   const pzD = pzProgV(isoMas(fechaArgentinaISO(), off));
-  return { fr, ini, fin, nom, html: (pzD ? `<div class="meta" style="color:var(--bad);font-weight:700;margin-bottom:8px">⚠ Pausa programada en la web (${pzD.tipo==='cerrado'?'no toma pedidos':'sin entregas'}) del ${fmtFecha(pzD.desde).slice(0,5)} al ${fmtFecha(pzD.hasta).slice(0,5)}</div>` : '') + `<div class="ag-grid">` + turnos.map(h=>{ const ps = porHora[h]||[], sel = selHora===h, pas = pasado(h) && !sel;
+  return { fr, ini, fin, nom, txt: txtTurnos(LT), html: (pzD ? `<div class="meta" style="color:var(--bad);font-weight:700;margin-bottom:8px">⚠ Pausa programada en la web (${pzD.tipo==='cerrado'?'no toma pedidos':'sin entregas'}) del ${fmtFecha(pzD.desde).slice(0,5)} al ${fmtFecha(pzD.hasta).slice(0,5)}</div>` : '') + `<div class="ag-grid">` + turnos.map(h=>{ const ps = porHora[h]||[], sel = selHora===h, pas = pasado(h) && !sel;
     const quien = (ps.length>1?'<b style="display:inline;color:var(--navy)">Viaje ·</b> ':'')+ps.map(p=>`${p.numero} ${((p.cliente&&p.cliente.nombre)||'').split(' ')[0]}`).join(' · ');
     return `<div class="ag-t fr${ps.length?' oc':''}${sel?' sel':''}${pas?' pas':''}"${pas?'':` onclick="${pickPre}'${h}')"`} title="${ps.map(p=>p.numero+' '+((p.cliente&&p.cliente.nombre)||'')+(p.cliente&&p.cliente.direccion?' · '+p.cliente.direccion:'')).join('\n').replace(/"/g,'&quot;')}"><b>${h}</b><span>${sel?'<b style="display:inline;color:var(--navy)">← este pedido</b>'+(ps.length?' · ':''):''}${ps.length?quien:(sel||pas?'':'libre')}</span></div>`; }).join('') + `</div>`
     + (ped.filter(p=>!p.horaEntrega).length ? `<div class="meta" style="margin-top:8px;font-style:italic">Sin hora (${nom}): ${ped.filter(p=>!p.horaEntrega).map(p=>p.numero).join(', ')}</div>` : '')
@@ -3067,7 +3080,7 @@ function pintarAgenda(){
   const off = agOffset(), sub = document.getElementById('agendaSub');
   if(dd) dd.innerHTML = agendaDiasHTML(off, 'agDia(');
   const G = agendaGridHTML(off, HORA_CARGA, 'elegirTurno(', null);
-  if(sub) sub.textContent = '— salidas '+minHHMM(G.ini)+' a '+(G.fin>=1440?'24:00':minHHMM(G.fin))+' hs'+(G.fr?'':' (ese día no hay entregas cargadas)')+' · mismo horario = mismo viaje';
+  if(sub) sub.textContent = '— salidas '+G.txt+' hs'+(G.fr?'':' (ese día no hay entregas cargadas)')+' · mismo horario = mismo viaje';
   el.innerHTML = G.html + `<div class="meta" style="margin-top:8px">La hora es la de salida; al cliente se le avisa con media hora de margen. Para sumar un pedido a un viaje, elegí el mismo horario.</div>`;
 }
 function renderCart(){
@@ -3457,13 +3470,13 @@ function lineaHoraEntrega(p){
   if(!necesitaHora(p)) return '';
   const o = offEntrega(p), off = o==null ? 0 : o, cap = t => t.charAt(0).toUpperCase()+t.slice(1);
   const dias = (o==null ? `<option value="keep" selected>${diaEntrega(p)}</option>` : '') + [0,1,2,3,4,5,6].map(k=>`<option value="${k}" ${o===k?'selected':''}>${k===0?'Hoy':k===1?'Mañana':cap(agNombre(k))}</option>`).join('');
-  const nom = agNombre(off), fr = HORARIO_ENT[(hoyIdx()+off)%7], ini = fr ? fr[0] : 1200, fin = fr ? fr[1] : 1440;
+  const nom = agNombre(off), lt0 = turnosEntrega(isoMas(fechaArgentinaISO(), off)), LT = lt0.length ? lt0 : [{d:1200,h:1440}];
   const otros = PEDIDOS.filter(x=>x.estado==='pendiente' && x.id!==p.id && necesitaHora(x) && x.horaEntrega && diaEntrega(x)===nom);
-  const turnos = []; for(let m=ini; m<fin; m+=10) turnos.push(minHHMM(m));
-  otros.forEach(x=>{ if(!turnos.includes(x.horaEntrega)) turnos.push(x.horaEntrega); }); if(p.horaEntrega && !turnos.includes(p.horaEntrega)) turnos.push(p.horaEntrega); turnos.sort();
-  const ahora = off===0 ? (()=>{ const t = new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date()); return (+t.find(x=>x.type==='hour').value%24)*60 + (+t.find(x=>x.type==='minute').value); })() : -1;
+  const turnos = []; LT.forEach(t=>{ for(let m=t.d; m<t.h; m+=10){ const h = minHHMM(m); if(!turnos.includes(h)) turnos.push(h); } });
+  otros.forEach(x=>{ if(!turnos.includes(x.horaEntrega)) turnos.push(x.horaEntrega); }); if(p.horaEntrega && !turnos.includes(p.horaEntrega)) turnos.push(p.horaEntrega); turnos.sort(cmpHora);
+  const ahora = off===0 ? ahoraJornadaMin() : -1;
   const selH = p.horaEntrega||'';
-  const horas = `<option value="" ${selH?'':'selected'}>— hora —</option><option value="__otra">otra hora…</option>` + turnos.map(h=>{ const [a,b] = h.split(':').map(Number), pas = a*60+b < ahora && h!==selH, ps = otros.filter(x=>x.horaEntrega===h);
+  const horas = `<option value="" ${selH?'':'selected'}>— hora —</option><option value="__otra">otra hora…</option>` + turnos.map(h=>{ const pas = horaMin(h) < ahora && h!==selH, ps = otros.filter(x=>x.horaEntrega===h);
     return `<option value="${h}" ${h===selH?'selected':''} ${pas?'disabled':''}>${h}${ps.length?' · viaje con '+ps.map(x=>x.numero+' '+((x.cliente&&x.cliente.nombre)||'').split(' ')[0]).join(', '):''}</option>`; }).join('');
   return `<div class="meta no-print" style="display:flex;align-items:center;gap:7px;margin-top:6px;flex-wrap:wrap"><span style="font-weight:700;color:var(--navy)">${p.entrega==='Retira'?'Retira':'Entrega'}</span>
     <select id="tjDia_${p.id}" onchange="setEntregaTarjeta('${p.id}')" style="width:auto;padding:3px 6px;font-size:12px">${dias}</select>
@@ -3490,7 +3503,7 @@ async function setHoraEntrega(id, v){ try{ await updateDoc(doc(db,'pedidos',id),
 // (03/11, Dany) Tarjetas: la última arriba (por número de pedido); las de entrega vencida, igual primero. La Grilla sigue por día y hora.
 const nroPedido = p => +String(p.numero||'').replace(/\D/g,'') || 0;
 function ordenTarjetas(a,b){ return (entregaVencida(b)-entregaVencida(a)) || (nroPedido(b)-nroPedido(a)); }
-function ordenGrilla(a,b){ return (entregaVencida(b)-entregaVencida(a)) || fechaEntregaISO(a).localeCompare(fechaEntregaISO(b)) || String(a.horaEntrega||'99:99').localeCompare(String(b.horaEntrega||'99:99')) || String(a.ts&&a.ts.seconds||0).localeCompare(String(b.ts&&b.ts.seconds||0)); }
+function ordenGrilla(a,b){ return (entregaVencida(b)-entregaVencida(a)) || fechaEntregaISO(a).localeCompare(fechaEntregaISO(b)) || ((a.horaEntrega?horaMin(a.horaEntrega):9999)-(b.horaEntrega?horaMin(b.horaEntrega):9999)) || String(a.ts&&a.ts.seconds||0).localeCompare(String(b.ts&&b.ts.seconds||0)); }
 function grillaEntregas(pend){
   const xs = pend.filter(p=>p.canalVenta!=='Rappi' && p.canalVenta!=='Gift Card');
   if(!xs.length) return '';
@@ -4907,12 +4920,12 @@ async function eliminarPromoRappi(id){
 
 /* ===================== REPORTES: Caja del día, calculada en vivo ===================== */
 function actualizarVendidoHoy(){
-  const hoy = fmtISO(new Date());
+  const hoy = fechaArgentinaISO();
   const v = PEDIDOS.filter(p=>p.estado==='listo' && p.fechaListo===hoy).reduce((a,p)=>a+(p.total||0),0);
   const el = document.getElementById('sfVendido'); if(el) el.innerText = fmt$(v);
 }
 function renderReportesView(){
-  const hoy = fechaCajaSeleccionada || fmtISO(new Date());
+  const hoy = fechaCajaSeleccionada || fechaArgentinaISO();
   const esHoy = !fechaCajaSeleccionada;
   const fEl = document.getElementById('repFecha'); if(fEl) fEl.innerText = fmtFecha(hoy) + (esHoy ? ' · en vivo' : ' · cierre archivado');
   const btnVolver = document.getElementById('btnVolverHoy'); if(btnVolver) btnVolver.style.display = esHoy ? 'none' : 'inline-flex';
@@ -5121,7 +5134,7 @@ function renderHistorial(){
   }
   const fechas = Object.keys(porFecha).sort().reverse();
   if(!listaEl) return;
-  const hoyISO = fmtISO(new Date());
+  const hoyISO = fechaArgentinaISO();
   listaEl.innerHTML = fechas.map(f=>{
     const d = porFecha[f];
     const sinVentas = d.n===0;
@@ -5476,7 +5489,7 @@ function iniciarListeners(){
     ENVIO_WEB = {costo:+(d.envioCosto??1300), monto:+(d.envioGratisMonto??30000), todos:!!d.envioGratisTodos};
     WEB_DESC = d.descuentos || {}; WEB_CBDTO = d.combosDto || {};
     ZONA2 = d.zona2 || null; // (18/11) tabla interna de zona 2 (la define Finanzas)
-    HORARIO_ENT = normHorario(d.horarios && d.horarios.entrega); PAUSA_WEB = d.pausa || null; pintarAvisoPausa(); if(document.getElementById('carga').classList.contains('show')) pintarAgenda();
+    HORARIO_ENT = normHorario(d.horarios && d.horarios.entrega); HOR_WEB = d.horarios || null; PAUSA_WEB = d.pausa || null; pintarAvisoPausa(); if(document.getElementById('carga').classList.contains('show')) pintarAgenda();
     if(dataReady && document.getElementById('carga').classList.contains('show')){ actualizarPreciosChips(); }
     COSTO_ENVIO = ENVIO_WEB.costo;
     pintarEnvioConfig(); actualizarLabelEnvio();
@@ -5650,7 +5663,7 @@ Object.assign(window, {
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo.
-const APP_BUILD='2026-12-23a';
+const APP_BUILD='2026-12-31a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
