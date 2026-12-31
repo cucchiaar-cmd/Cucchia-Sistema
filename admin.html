@@ -2560,28 +2560,31 @@ const webEnvDef=()=>({costo:+(WEBCFG.envioCosto??1300),monto:+(WEBCFG.envioGrati
 // Atención = cartel Abierto/Cerrado de la web · Entregas = hero, Cómo pedir, carrito, mensaje y footer. Los apagados guardan su horario para cuando se prendan.
 const WH_DIAS=[1,2,3,4,5,6,0], WH_NOM=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
 const WH_DEF={atencion:{3:[930,1380],4:[900,1380],5:[900,1440],6:[900,1440],0:[1020,1380]},entrega:{3:[1200,1380],4:[1200,1380],0:[1200,1380],5:[1200,1440],6:[1200,1440]}}; // los de la landing hasta hoy
-const webHorDef=()=>{ const g=WEBCFG.horarios||{}, f=t=>[0,1,2,3,4,5,6].map(d=>{ const v=g[t]?.[d]; if(v&&v.d!=null) return {on:!!v.on,d:+v.d,h:+v.h}; const x=WH_DEF[t][d]; return x?{on:true,d:x[0],h:x[1]}:{on:false,d:t==='atencion'?900:1200,h:1380}; });
-  return {atencion:f('atencion'),entrega:f('entrega')}; };
+// 07 · Horarios v2 (31/12/2026, Dany): turnos por día estilo Rappi + horarios especiales por fecha + jornada con corte a las 06:00.
+// adm_params/web.horarios = { atencion:[7 {on,d,h}], entrega:[7 {on,d,h}]  ← formato viejo, lo siguen leyendo versiones anteriores (de punta a punta)
+//   t:{atencion:[7 {on,l:[{d,h}]}], entrega:[…]}, esp:[{id,f:'AAAA-MM-DD',atencion:{on,l},entrega:{on,l}}] }
+// d/h en minutos desde las 00 de ese día; h > 1440 = termina al día siguiente (máx. 1800 = 06:00). Un turno empieza entre 06:00 y 23:59.
+// La «jornada» (día operativo) cambia a las 06:00: lo que pasa de 00 a 06 es del día anterior. Una fecha especial manda sobre el semanal.
+const WH_MIN_INI=360, WH_MAX_FIN=1800;
+const whIsoMas=(iso,n)=>{ const [y,m,d]=iso.split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); };
+const whDowW=iso=>{ const [y,m,d]=iso.split('-').map(Number); return new Date(Date.UTC(y,m-1,d)).getUTCDay(); };
+const whNormL=o=>({on:!!(o&&o.on),l:((o&&o.l)||[]).map(x=>({d:+x.d,h:+x.h}))});
+const webHorDef=()=>{ const g=WEBCFG.horarios||{};
+  const f=t=>[0,1,2,3,4,5,6].map(d=>{ const n=g.t&&g.t[t]&&g.t[t][d]; if(n&&Array.isArray(n.l)) return whNormL(n);
+    const v=g[t]?.[d]; if(v&&v.d!=null) return {on:!!v.on,l:[{d:+v.d,h:+v.h}]}; const x=WH_DEF[t][d]; return x?{on:true,l:[{d:x[0],h:x[1]}]}:{on:false,l:[{d:t==='atencion'?900:1200,h:1380}]}; });
+  const esp=(Array.isArray(g.esp)?g.esp:[]).map(e=>({id:e.id||('e'+e.f),f:e.f||'',atencion:whNormL(e.atencion),entrega:whNormL(e.entrega)}));
+  return {atencion:f('atencion'),entrega:f('entrega'),esp}; };
+const whOk=x=>x.d>=WH_MIN_INI&&x.d<1440&&x.h>x.d&&x.h<=WH_MAX_FIN;
+const whLista=o=>o&&o.on?o.l.filter(whOk).sort((a,b)=>a.d-b.d):[];
+const whLegacy=(H,t)=>H[t].map(o=>{ const l=whLista(o), p=o.l[0]||{d:1200,h:1380}; return l.length?{on:true,d:l[0].d,h:Math.min(1440,Math.max(...l.map(x=>x.h)))}:{on:false,d:Math.min(1439,p.d),h:Math.min(1440,p.h)}; });
 const whTxt=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const whTxtFin=m=>m>1440?whTxt(m-1440):whTxt(m);
 const whParse=v=>{ v=String(v||'').trim().replace(/\s*hs?$/i,'').replace('.',':'); let m=v.match(/^(\d{1,2})(?::?(\d{2}))?$/); if(!m) return null; const h=+m[1], mi=+(m[2]||0); if(mi>59||h>24||(h===24&&mi)) return null; return h*60+mi; };
-const whOut=t=>{ const r={}; WH[t].forEach((x,d)=>{ if(x.on&&x.h>x.d) r[d]=[x.d,x.h]; }); return r; };
-// 08 · Generales (30/10/2026): adm_params/web.{whatsapp, instagram, eventosAnticip}. Eventos activo/«Próximamente» NO se maneja acá (Dany: una vez activo no vuelve atrás; se cambia en el código de la landing, EVENTOS_ACTIVO). Valores por defecto = los de la landing hasta hoy.
-const webGnDef=()=>({wa:WEBCFG.whatsapp||'5491137579414',ig:WEBCFG.instagram||'cucchia.ar',ant:WEBCFG.eventosAnticip??15});
-// WhatsApp: se guarda como 549 + código de área + número (13 dígitos). Acepta «11 3757-9414», «+54 9 11 …», «5491137579414».
-const waNorm=v=>{ let d=String(v||'').replace(/\D/g,''); if(d.startsWith('0')) d=d.slice(1);
-  if(d.length===13&&d.startsWith('549')) d=d.slice(3); else if(d.length===12&&d.startsWith('54')) d=d.slice(2);
-  if(d.length===12&&d.startsWith('1115')) d='11'+d.slice(4); // «11 15 3757 9414»
-  return /^(11\d{8}|[23]\d{9})$/.test(d)?'549'+d:null; }; // códigos de área argentinos: 11, 2xx(x), 3xx(x)
-const waFmt=d=>{ const r=d.slice(3); return '+54 9 '+(r.startsWith('11')?'11 '+r.slice(2,6)+'-'+r.slice(6):r.slice(0,-4)+'-'+r.slice(-4)); };
-const igNorm=v=>{ const u=String(v||'').trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i,'').replace(/^@/,'').replace(/\/.*$/,''); return /^[A-Za-z0-9._]{1,30}$/.test(u)?u:null; };
-// 04 · Descuentos (30/10/2026, Dany): % por línea (360 / 250 / producto por unidad) con fecha desde y hasta («con fecha definida me
-// asegura la desactivación segura»). Sin fecha de fin no se aplica. Se guarda en el producto (webDsc / webDsc250) y, para Ventas, en
-// adm_params/web.descuentos = {'<id de Ventas>@<360|250>': {pct, desde, hasta}}. La web y Ventas chequean la fecha solas.
-const dscCampo=m=>m==='250'?'webDsc250':'webDsc';
-const dscOf=(p,m)=>{ const x=p[dscCampo(m)]; return x&&+x.pct>0?{pct:+x.pct,desde:x.desde||'',hasta:x.hasta||''}:{pct:0,desde:'',hasta:''}; };
-const dscOk=x=>!!x&&+x.pct>0&&+x.pct<100&&!!x.hasta&&(!x.desde||x.desde<=x.hasta);
-const dscEstado=x=>{ if(!x||!(+x.pct>0)) return ''; if(!x.hasta) return 'sinfin'; if(x.desde&&x.desde>x.hasta) return 'fechas'; const h=hoyAR(); return x.hasta<h?'vencido':(x.desde&&x.desde>h)?'prog':'vig'; };
-const dscVig=x=>dscOk(x)&&dscEstado(x)==='vig';
+const whOut=t=>{ const r={}; whLegacy(WH,t).forEach((x,d)=>{ if(x.on&&x.h>x.d) r[d]=[x.d,x.h]; }); return r; };
+const whPub=()=>({t:{atencion:WH.atencion,entrega:WH.entrega},esp:WH.esp.filter(e=>/^\d{4}-\d{2}-\d{2}$/.test(e.f))});
+const whJornada=()=>{ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()), g=t=>p.find(x=>x.type===t).value;
+  let iso=g('year')+'-'+g('month')+'-'+g('day'), min=(+g('hour'))*60+(+g('minute')); if(min<WH_MIN_INI){ iso=whIsoMas(iso,-1); min+=1440; } return {iso,min}; };
+const whTurnos=(H,t,iso)=>{ const e=(H.esp||[]).find(x=>x.f===iso); return whLista(e?e[t]:H[t][whDowW(iso)]); };
 const whResumen=t=>{ const r=WH_DIAS.filter(d=>WH[t][d].on).length; return r?r+' día'+(r===1?'':'s'):'cerrado'; };
 function webPaint(){ const b=el('btnWeb'); b.dataset.state=webDirty?'dirty':'saved'; b.textContent=webDirty?'Guardar cambios':'Guardado ✓'; el('sbWeb').classList.toggle('dirty',webDirty); el('sbWTit').textContent=webDirty?'Cambios sin guardar':'Todo guardado'; el('sbWTit').style.color=webDirty?'#FF441F':'var(--navy)'; el('sbWTxt').textContent=webDirty?'Se ven en la vista previa · si están bien, guardalos':'Datos de la web vigentes'; }
 const wDirtySet=()=>{ webDirty=true; webPaint(); };
@@ -2630,7 +2633,10 @@ window.renderWeb=()=>{
     <p class="muted" style="font-size:.72rem;margin-top:.5rem"><b>Interruptor</b>: activa / desactivada. Desactivada, la sección no se ve en la web ni en el menú, con todos sus productos (no cambia el estado de cada producto en 01 · Carta; al activarla vuelven como estaban). En todas se edita el <b>título</b> y la <b>frase</b> (vacía = no se muestra). Clásicos y De Autor van siempre primero; debajo, las secciones nuevas y Combos se ordenan con ↑ ↓ (una sección nueva entra arriba de Combos). Estilo fijo: todas en beige, De Autor en navy. En el menú: Clásicos y De Autor con su texto de siempre, las nuevas con su título; Combos no va. Una sección sin productos visibles no aparece en la web ni en el menú. Los productos por unidad (paletas, alfajores, extras) se asignan a una sección nueva en 02 · Contenido.</p></div>
    <div class="pcard wide"><div class="kicker"><span class="dot" style="width:10px;height:10px;background:var(--navy)"></span><span class="caps">07 · Horarios</span></div><h3 class="h-md">Atención y entregas</h3>
     <table class="ccol ptab whor"><thead><tr class="caps"><th>Día</th><th>Atención</th><th>Entregas</th></tr></thead><tbody id="wHor"></tbody></table>
-    <p class="muted" style="font-size:.72rem;margin-top:.5rem"><b>Atención</b>: cuándo la web dice «Abierto» (cartel del header y del menú); fuera de ese horario dice «Cerrado · Abre …». <b>Entregas</b>: las franjas que ve el cliente en el hero, en Cómo pedir, en el carrito («Tu pedido quedará programado para…»), en el mensaje de WhatsApp y en el footer (los días con el mismo horario se agrupan solos). Interruptor apagado = ese día no hay; el horario queda guardado para cuando lo prendas. Hora de Argentina, formato 24 h: «20», «20:30» o «2030»; medianoche = 24:00. Se mantiene en la web «Coordinamos con vos el horario exacto».</p></div>
+    <div class="caps" style="margin-top:1.1rem;font-size:.72rem;font-weight:700">Horarios especiales por fecha</div>
+    <table class="ccol ptab whor"><thead><tr class="caps"><th>Fecha</th><th>Atención</th><th>Entregas</th><th></th></tr></thead><tbody id="wHorEsp"></tbody></table>
+    <div style="margin-top:.5rem"><button class="btn btn-gold caps btn-sm" onclick="webEspAdd()">+ Fecha especial</button></div>
+    <p class="muted" style="font-size:.72rem;margin-top:.5rem"><b>Atención</b>: cuándo la web dice «Abierto» (cartel del header y del menú); fuera de ese horario dice «Cerrado · Abre …». <b>Entregas</b>: las franjas que ve el cliente en el hero, en Cómo pedir, en el carrito («Tu pedido quedará programado para…»), en el mensaje de WhatsApp y en el footer (los días con el mismo horario se agrupan solos). Interruptor apagado = ese día no hay; el horario queda guardado para cuando lo prendas. <b>Turnos</b>: con «+ turno» un día puede tener varios (ej. 18 a 20 y 21 a 23). Si «hasta» es menor que «desde», termina al día siguiente («+1 día», máximo 06:00): el día cambia a las 06:00, no a la medianoche. <b>Fechas especiales</b>: para un día puntual mandan sobre el semanal (apagado = ese día no hay). Hora de Argentina, formato 24 h: «20», «20:30» o «2030»; medianoche = 24:00. Se mantiene en la web «Coordinamos con vos el horario exacto».</p></div>
    <div class="pcard wide"><div class="kicker"><span class="dot" style="width:10px;height:10px;background:var(--espresso-rich)"></span><span class="caps">08 · Generales</span></div><h3 class="h-md">Contacto y eventos</h3>
     <div class="fgrid">
      <label class="f"><span class="caps">WhatsApp</span><input id="wGnWa" data-wk="gn-wa" value="${waFmt(WGN.wa)}" oninput="webGnIn('wa',this.value)" onchange="webGnCh('wa',this)"><small>Con código de área, sin 0 ni 15 (ej. 11 3757 9414)</small></label>
@@ -2803,15 +2809,31 @@ const gnShow=k=>k==='wa'?waFmt(WGN.wa):k==='ig'?'@'+WGN.ig:String(WGN.ant);
 window.webGnIn=(k,v)=>{ const x=gnVal(k,v); if(x==null) return; WGN[k]=x; wDirtySet(); webSend(); };
 window.webGnCh=(k,inp)=>{ const x=gnVal(k,inp.value); if(x==null) toast(k==='wa'?'WhatsApp no válido: código de área + número, sin 0 ni 15 (ej. 11 3757 9414)':k==='ig'?'Usuario de Instagram no válido':'Anticipación no válida'); else { WGN[k]=x; wDirtySet(); } inp.value=gnShow(k); webSend(); };
 // 07 · Horarios
+function whCelda(o, path){ const l=o.l, ord=l.map((x,i)=>({x,i})).sort((a,b)=>a.x.d-b.x.d);
+  const pisa=i=>{ const a=l[i]; return l.some((b,j)=>j!==i&&whOk(a)&&whOk(b)&&a.d<b.h&&b.d<a.h); }, mal=i=>!whOk(l[i])||pisa(i);
+  const fila=(x,i)=>{ const st=`width:4.1rem;text-align:center${o.on&&mal(i)?';border-color:#E0A838;background:#FFF4E2':''}`;
+    return `<span style="display:inline-flex;align-items:center;gap:.3rem;white-space:nowrap"><input class="lin" data-wk="hor-${path}-${i}-d" style="${st}" value="${whTxt(x.d)}" onchange="webHorCh('${path}',${i},'d',this)"><span class="muted" style="font-size:.75rem">a</span><input class="lin" data-wk="hor-${path}-${i}-h" style="${st}" value="${whTxtFin(x.h)}" onchange="webHorCh('${path}',${i},'h',this)">${x.h>1440?'<span class="ind" style="margin-top:0" title="Termina al día siguiente">+1 día</span>':''}${l.length>1?`<button class="btn btn-sec caps btn-sm" style="padding:.15rem .5rem" title="Sacar este turno" onclick="webHorDel('${path}',${i})">×</button>`:''}</span>`; };
+  const bad=o.on&&l.some((x,i)=>mal(i));
+  return `<span style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap"><span style="display:inline-flex" title="${o.on?'Prendido':'Apagado: ese día no hay'}"><span class="sw${o.on?' on':''}" onclick="webHorSw('${path}')"><i></i></span></span><span style="display:inline-flex;flex-direction:column;gap:.3rem;${o.on?'':'opacity:.4'}">${ord.map(({x,i})=>fila(x,i)).join('')}</span>${o.on?`<button class="btn btn-sec caps btn-sm" onclick="webHorAdd('${path}')">+ turno</button>`:'<span class="muted" style="font-size:.75rem">Cerrado</span>'}${bad?'<span class="ind warn" style="margin-top:0" title="Un turno tiene «hasta» antes de «desde», empieza antes de las 06:00, termina después de las 06:00 del día siguiente o se pisa con otro. Mientras tanto ese turno no se muestra.">Revisar</span>':''}</span>`; }
 function webHorPaint(){ const tb=el('wHor'); if(!tb) return;
-  const cel=(t,d)=>{ const x=WH[t][d], bad=x.on&&!(x.h>x.d);
-    const inp=i=>`<input class="lin" data-wk="hor-${t}-${d}-${i}" style="width:4.1rem;text-align:center${bad?';border-color:#E0A838;background:#FFF4E2':''}" value="${whTxt(x[i])}" oninput="webHorIn('${t}',${d},'${i}',this.value)" onchange="webHorCh('${t}',${d},'${i}',this)">`;
-    return `<td style="vertical-align:middle"><span style="display:flex;align-items:center;gap:.45rem;flex-wrap:wrap"><span style="display:inline-flex" title="${x.on?'Prendido':'Apagado: ese día no hay'}"><span class="sw${x.on?' on':''}" onclick="webHorSw('${t}',${d})"><i></i></span></span><span style="display:inline-flex;align-items:center;gap:.3rem;${x.on?'':'opacity:.4'}">${inp('d')}<span class="muted" style="font-size:.75rem">a</span>${inp('h')}</span>${bad?'<span class="ind warn" title="«Hasta» tiene que ser después de «desde»; mientras tanto ese día no se muestra">Revisar</span>':`<span class="muted" style="font-size:.75rem;${x.on?'visibility:hidden':''}">Cerrado</span>`}</span></td>`; };
-  tb.innerHTML=WH_DIAS.map(d=>`<tr><td style="min-width:6.5rem;vertical-align:middle">${WH_NOM[d]}</td>${cel('atencion',d)}${cel('entrega',d)}</tr>`).join(''); }
-window.webHorSw=(t,d)=>{ WH[t][d].on=!WH[t][d].on; wDirtySet(); webHorPaint(); webSend(); };
-// Mientras se escribe: si la hora es válida, va a la vista previa (sin redibujar); al salir del campo se normaliza o vuelve al valor anterior
-window.webHorIn=(t,d,i,v)=>{ const m=whParse(v); if(m==null) return; WH[t][d][i]=m; wDirtySet(); webSend(); };
-window.webHorCh=(t,d,i,inp)=>{ const m=whParse(inp.value); if(m==null) toast('Hora no válida: usá 24 h, por ejemplo 20 o 20:30'); else WH[t][d][i]=m; wDirtySet(); webHorPaint(); webSend(); };
+  tb.innerHTML=WH_DIAS.map(d=>`<tr><td style="min-width:6.5rem;vertical-align:middle">${WH_NOM[d]}</td><td style="vertical-align:middle">${whCelda(WH.atencion[d],'w~atencion~'+d)}</td><td style="vertical-align:middle">${whCelda(WH.entrega[d],'w~entrega~'+d)}</td></tr>`).join('');
+  webEspPaint(); }
+function webEspPaint(){ const c=el('wHorEsp'); if(!c) return; const hoy=whJornada().iso;
+  c.innerHTML=WH.esp.length?WH.esp.slice().sort((a,b)=>String(a.f).localeCompare(String(b.f))).map(e=>`<tr${e.f&&e.f<hoy?' style="opacity:.5"':''}><td style="vertical-align:middle;min-width:9rem"><input type="date" class="lin" value="${e.f}" onchange="webEspF('${e.id}',this.value)" style="width:9.5rem">${e.f?`<div class="muted" style="font-size:.72rem;margin-top:.2rem">${WH_NOM[whDowW(e.f)]}${e.f<hoy?' · ya pasó':''}</div>`:'<div class="muted" style="font-size:.72rem;margin-top:.2rem">elegí la fecha</div>'}</td><td style="vertical-align:middle">${whCelda(e.atencion,'e~'+e.id+'~atencion')}</td><td style="vertical-align:middle">${whCelda(e.entrega,'e~'+e.id+'~entrega')}</td><td style="vertical-align:middle"><button class="btn btn-sec caps btn-sm" onclick="webEspDel('${e.id}')">Borrar</button></td></tr>`).join('')
+    :'<tr><td colspan="4" class="muted" style="font-size:.8rem">Sin horarios especiales. Para un día puntual (feriado, fiestas) agregá la fecha: ese día manda sobre el horario semanal.</td></tr>'; }
+const whObj=path=>{ const [k,a,b]=path.split('~'); if(k==='w') return WH[a][+b]; const e=WH.esp.find(x=>x.id===a); return e?e[b]:null; };
+window.webHorSw=path=>{ const o=whObj(path); if(!o) return; o.on=!o.on; if(o.on&&!o.l.length) o.l=[{d:1200,h:1380}]; wDirtySet(); webHorPaint(); webSend(); };
+window.webHorAdd=path=>{ const o=whObj(path); if(!o) return; const ult=o.l.reduce((m,x)=>Math.max(m,x.h),0), d=Math.max(WH_MIN_INI,Math.min(1380,ult?ult+60:1200)); o.l.push({d,h:Math.min(WH_MAX_FIN,d+120)}); wDirtySet(); webHorPaint(); webSend(); };
+window.webHorDel=(path,i)=>{ const o=whObj(path); if(!o||o.l.length<2) return; o.l.splice(i,1); wDirtySet(); webHorPaint(); webSend(); };
+// «hasta» menor o igual que «desde» = termina al día siguiente (máx. 06:00)
+window.webHorCh=(path,i,k,inp)=>{ const o=whObj(path), x=o&&o.l[i]; if(!x) return; let m=whParse(inp.value);
+  if(m==null){ toast('Hora no válida: usá 24 h, por ejemplo 20 o 20:30'); webHorPaint(); return; }
+  if(k==='d'){ if(m<WH_MIN_INI||m>=1440){ toast('Un turno empieza entre las 06:00 y las 23:59'); webHorPaint(); return; } x.d=m; if(x.h<=x.d && x.h<=1440 && x.h+1440<=WH_MAX_FIN) x.h+=1440; }
+  else { if(m<=x.d) m+=1440; if(m>WH_MAX_FIN){ toast('Un turno termina como máximo a las 06:00 del día siguiente'); webHorPaint(); return; } x.h=m; }
+  wDirtySet(); webHorPaint(); webSend(); };
+window.webEspAdd=()=>{ const f=whIsoMas(whJornada().iso,1), dw=whDowW(f), cp=o=>({on:o.on,l:o.l.map(x=>({...x}))}); WH.esp.push({id:'e'+Date.now(),f,atencion:cp(WH.atencion[dw]),entrega:cp(WH.entrega[dw])}); wDirtySet(); webHorPaint(); webSend(); };
+window.webEspF=(id,v)=>{ const e=WH.esp.find(x=>x.id===id); if(!e) return; if(v&&WH.esp.some(x=>x.id!==id&&x.f===v)){ toast('Esa fecha ya tiene un horario especial'); webHorPaint(); return; } e.f=v||''; wDirtySet(); webHorPaint(); webSend(); };
+window.webEspDel=id=>{ WH.esp=WH.esp.filter(x=>x.id!==id); wDirtySet(); webHorPaint(); webSend(); };
 // 06 · Secciones
 function webSecPaint(){ const tb=el('wSec'); if(!tb) return; const ps=webProds();
   const cuenta=x=>x.id==='clasicos'?ps.filter(p=>webGrp(p)===0).length:x.id==='autor'?ps.filter(p=>webGrp(p)===1).length:x.id==='combos'?ps.filter(p=>webGrp(p)===4).length:ps.filter(p=>webGrp(p)===3&&secDe(p)===x.id).length;
@@ -2910,7 +2932,7 @@ function webPayload(){ const ef=id=>WCB[id]??WG;
     if(p.tipo==='CB'){ const d=ef(p.id); it.lista=Math.round(pr.sumL); it.dto=d; it.precio=Math.round(pr.sumL*(1-d/100)); } else it.precio=Math.round(pr.L); // lista; el descuento lo aplica la web según la fecha
     if(p.tipo!=='CB'){ const ds=WD[k]; if(dscOk(ds)&&(!PUB_MODO||dscEstado(ds)==='vig'||(ds.desde&&ds.desde<=pzIsoMas(hoyAR(),1)))) it.dsc={pct:+ds.pct,desde:ds.desde||'',hasta:ds.hasta}; const g=p.tipo==='pote'?+(p.medidas?.[m]?.peso||0):0; if(g) it.peso=Math.round(g); }
     return it; });
-  return {completo:true,secciones:WS.map(x=>({id:x.id,fija:!!x.fija,titulo:x.titulo,frase:x.frase,activa:x.activa!==false,menu:x.id!=='combos',estilo:x.id==='autor'?'oscuro':'claro'})),productos,envio:{costo:WE.costo,monto:WE.monto,todos:WE.todos},horarios:{atencion:whOut('atencion'),entrega:whOut('entrega')},generales:{wa:WGN.wa,ig:WGN.ig,anticip:WGN.ant},pausa:WEBCFG.pausa||null}; }
+  return {completo:true,secciones:WS.map(x=>({id:x.id,fija:!!x.fija,titulo:x.titulo,frase:x.frase,activa:x.activa!==false,menu:x.id!=='combos',estilo:x.id==='autor'?'oscuro':'claro'})),productos,envio:{costo:WE.costo,monto:WE.monto,todos:WE.todos},horarios:{atencion:whOut('atencion'),entrega:whOut('entrega'),...whPub()},generales:{wa:WGN.wa,ig:WGN.ig,anticip:WGN.ant},pausa:WEBCFG.pausa||null}; }
 // Versión de prueba (31/10/2026): exporta lo GUARDADO (mismo armado que la vista previa) a un archivo que build.py incrusta en la web de prueba.
 window.webExportar=async()=>{ if(webDirty){ toast('Primero guardá los cambios de la web'); return; }
   const d={...webPayload(),generado:new Date().toISOString()}, txt=JSON.stringify(d), nom='cucchia-datos-web.json';
@@ -2956,15 +2978,15 @@ if(!TEST) setInterval(()=>webPublicar(true),60000);
 // «Pausar por hoy» vuelve sola el próximo día de atención (según 07 · Horarios guardado). «Hasta que la active»: manual.
 const PZ_MSG='Hoy cerramos antes · Tu pedido queda para el próximo día de entrega';
 const pzGet=()=>{ const p=WEBCFG.pausa||{}; return {ahora:p.ahora||null,msg:p.msg||'',prog:Array.isArray(p.prog)?p.prog:[]}; };
-const pzHoyISO=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const pzHoyISO=()=>whJornada().iso; // (31/12/2026) jornada: el día cambia a las 06:00
 const pzIsoMas=(iso,n)=>{ const [y,m,d]=iso.split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); };
 const pzDow=iso=>{ const [y,m,d]=iso.split('-').map(Number); return new Date(Date.UTC(y,m-1,d)).getUTCDay(); };
 const pzDM=iso=>{ const [y,m,d]=iso.split('-'); return +d+'/'+(+m); };
 const pzHM=ms=>new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(ms));
 const PZ_DIAS=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const pzDiaMs=ms=>PZ_DIAS[['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(new Intl.DateTimeFormat('en-US',{timeZone:'America/Argentina/Buenos_Aires',weekday:'short'}).format(new Date(ms)))];
-function pzProxAtencion(){ const H=webHorDef().atencion, hoy=pzHoyISO();
-  for(let i=1;i<=21;i++){ const iso=pzIsoMas(hoy,i), x=H[pzDow(iso)]; if(x&&x.on&&x.h>x.d && !pzProgEn(iso)) return {iso, min:x.d, ms:new Date(iso+'T'+whTxt(x.d)+':00-03:00').getTime()}; }
+function pzProxAtencion(){ const H=webHorDef(), hoy=pzHoyISO();
+  for(let i=1;i<=21;i++){ const iso=pzIsoMas(hoy,i), l=whTurnos(H,'atencion',iso); if(l.length && !pzProgEn(iso)) return {iso, min:l[0].d, ms:new Date(iso+'T'+whTxt(l[0].d)+':00-03:00').getTime()}; }
   return null; }
 function pzProgEn(iso){ return pzGet().prog.find(x=>x.desde && x.hasta && iso>=x.desde && iso<=x.hasta) || null; }
 function pzEstado(){ const P=pzGet(), a=P.ahora, now=Date.now();
@@ -3018,10 +3040,8 @@ function pausaColap(){ const c=el('wPausa'); if(!c) return; let v=null; try{ v=l
 function pzMsgProg(x){ return x.tipo==='cerrado' ? 'Nos tomamos unos días · Volvemos el '+(x.hasta?PZ_DIAS[pzDow(pzIsoMas(x.hasta,1))]+' '+pzDM(pzIsoMas(x.hasta,1)):'…') : 'No hay entregas hasta el '+(x.hasta?pzDM(pzIsoMas(x.hasta,1)):'…'); }
 // (18/11, Dany) Punto de Landing en el menú: verde = la web está abierta ahora (horario de atención y sin pausa), rojo = cerrada.
 // Misma regla que el cartel Abierto/Cerrado de la web; usa WEBCFG (ya cargado), no suma lecturas.
-function webDotPaint(){ const d=el('webDot'); if(!d) return; const h=webHorDef().atencion;
-  const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Argentina/Buenos_Aires',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()), g=t=>p.find(x=>x.type===t).value;
-  const dia=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(g('weekday')), min=(+g('hour'))*60+(+g('minute')), v=h[dia], pz=pzEstado();
-  const ab=!pz && v && v.on && v.h>v.d && min>=v.d && min<v.h;
+function webDotPaint(){ const d=el('webDot'); if(!d) return; const J=whJornada(), l=whTurnos(webHorDef(),'atencion',J.iso), pz=pzEstado();
+  const ab=!pz && l.some(x=>J.min>=x.d && J.min<x.h);
   d.style.background=ab?'var(--ok)':'var(--bad)'; d.title=ab?'La web está abierta ahora':(pz?'La web está pausada':'La web está cerrada (fuera de horario)'); }
 function pausaBanner(){ webDotPaint(); let b=el('pzBan'); const E=pzEstado();
   if(!E){ if(b) b.remove(); return; }
@@ -3120,9 +3140,10 @@ window.webSave=async()=>{
     if(JSON.stringify(dsAll)!==JSON.stringify(WEBCFG.descuentos||{})) await setDoc(doc(db,C.par,'web'),{descuentos:dsAll},{merge:true});
     // Horarios
     const h0=webHorDef();
-    if(JSON.stringify(h0)!==JSON.stringify(WH)||!WEBCFG.horarios){
-      await setDoc(doc(db,C.par,'web'),{horarios:WH},{merge:true});
-      const ht=(H,t)=>WH_DIAS.filter(d=>H[t][d].on).map(d=>WH_NOM[d].slice(0,3)+' '+whTxt(H[t][d].d)+'–'+whTxt(H[t][d].h)).join(' · ')||'cerrado';
+    if(JSON.stringify(h0)!==JSON.stringify(WH)||!(WEBCFG.horarios&&WEBCFG.horarios.t)){
+      await setDoc(doc(db,C.par,'web'),{horarios:{atencion:whLegacy(WH,'atencion'),entrega:whLegacy(WH,'entrega'),...whPub()}},{merge:true});
+      const ht=(H,t)=>WH_DIAS.map(d=>{ const l=whLista(H[t][d]); return l.length?WH_NOM[d].slice(0,3)+' '+l.map(x=>whTxt(x.d)+'–'+whTxtFin(x.h)).join(' y '):''; }).filter(Boolean).join(' · ')||'cerrado';
+      if(JSON.stringify(h0.esp)!==JSON.stringify(WH.esp)) await hist('param','Horarios especiales web',h0.esp.map(e=>e.f).filter(Boolean).join(', ')||'ninguno',WH.esp.map(e=>e.f).filter(Boolean).join(', ')||'ninguno');
       for(const [t,n] of [['atencion','Horario de atención web'],['entrega','Horario de entregas web']]) if(JSON.stringify(h0[t])!==JSON.stringify(WH[t])) await hist('param',n,ht(h0,t),ht(WH,t)); }
     // Zona 2 · WhatsApp (18/11): tabla interna, solo la lee Ventas
     { if(!(WZ2.msg||'').trim()) WZ2.msg=Z2_MSG; const z0=webZ2Def(), r=z=>z.tramos.map((t,i)=>'ABC'[i]+' ≤'+t.hasta+' km · '+$(t.min)+' + '+$(t.env)).join(' | ');
@@ -3347,7 +3368,7 @@ window.addEventListener('beforeunload',e=>{ if(wDirty||parDirty){ e.preventDefau
 // APP_BUILD: cambiarlo en CADA modificación de este archivo (lo usa la detección cuando la página vino de la caché).
 // Cada 3 min, al volver a la ventana y a los 5 s de abrir se pregunta a GitHub por el archivo publicado (HEAD sin caché: no gasta
 // lecturas de Firebase). Si cambió: sin cambios pendientes → recarga sola; con cambios → aviso fijo y Finanzas deja de publicar (web y Ventas) hasta recargar.
-const APP_BUILD='2026-12-29a';
+const APP_BUILD='2026-12-31a';
 (function(){
   if(!/^https?:$/.test(location.protocol)) return;
   let base = null, aviso = null;
